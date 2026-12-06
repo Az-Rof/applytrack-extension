@@ -51,7 +51,7 @@
       if (/^\d+$/.test(String(job?.id ?? ""))) {
         window.postMessage({
           type: "applytrack:jobstreet-details", jobId: String(job.id),
-          employmentType: job.workTypes?.label, salary: job.salary?.label,
+          employmentType: job.workTypes?.label, salary: job.salary?.label, location: job.location?.label,
         }, origin);
       }
       const applicationId = data?.submitApplication?.applicationId;
@@ -69,13 +69,17 @@
     } catch { return false; }
   }
 
+  function currentJobId() {
+    return location.pathname.match(/^\/(?:id\/)?job\/(\d+)(?:\/apply)?\/?$/)?.[1];
+  }
+
   const originalFetch = window.fetch;
   window.fetch = function (...args) {
     const result = originalFetch.apply(this, args);
     const input = args[0];
     const url = input instanceof Request ? input.url : input;
     const list = isAppliedJobsRequest(url);
-    const jobId = location.pathname.match(/^\/(?:id\/)?job\/(\d+)\/apply\/?$/)?.[1];
+    const jobId = currentJobId();
     if (list || isJobRequest(url)) {
       void result.then((response) => {
         if (response.ok) return response.clone().json().then((json) => list ? publish(json) : publishJobDetails(json, jobId));
@@ -88,7 +92,7 @@
   XMLHttpRequest.prototype.open = function (...args) {
     const result = originalOpen.apply(this, args);
     const list = isAppliedJobsRequest(args[1]);
-    const jobId = location.pathname.match(/^\/(?:id\/)?job\/(\d+)\/apply\/?$/)?.[1];
+    const jobId = currentJobId();
     if (list || isJobRequest(args[1])) {
       this.addEventListener("load", () => {
         if (this.status !== 200) return;

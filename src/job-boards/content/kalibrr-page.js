@@ -28,6 +28,7 @@
         id, jobTitle, companyName, companyCode, slug,
         appliedAt: new Date(completedAt).toISOString(),
         platformStatus: "Application Complete",
+        location: clean(posting.google_location?.formatted_address) || clean(posting.google_location?.raw_string),
         tenure: clean(posting.tenure),
         baseSalary: typeof posting.base_salary === "number" ? posting.base_salary : undefined,
         maximumSalary: typeof posting.maximum_salary === "number" ? posting.maximum_salary : undefined,

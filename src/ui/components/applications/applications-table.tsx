@@ -36,6 +36,7 @@ export type ApplicationTableRow = {
   companyName: string;
   platform: string;
   location: string | null;
+  companyLocation?: string;
   jobUrl: string | null;
   appliedAt: string;
   appliedAtUnknown?: boolean;
@@ -418,6 +419,7 @@ export function ApplicationsTable({
                   );
                 })}
 
+                <th scope="col" className="px-4 py-3">Location</th>
                 <th className="hidden px-4 py-3 lg:table-cell">Progress</th>
 
                 {/* Status Sortable Header */}
@@ -528,7 +530,6 @@ export function ApplicationsTable({
                       </p>
                       <p className="truncate text-xs text-slate-500 dark:text-zinc-400">
                         {app.companyName}
-                        {app.location ? ` · ${app.location}` : ""}
                         {app.source === "EXTENSION" && (
                           <span className="ml-1.5 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
                             AUTO
@@ -555,6 +556,10 @@ export function ApplicationsTable({
                       )}
                     >
                       {formatAppliedDate(app)}
+                    </td>
+
+                    <td className="px-4 py-3 text-xs text-slate-600 dark:text-zinc-300">
+                      {app.location || (app.companyLocation ? `Company: ${app.companyLocation}` : "—")}
                     </td>
 
                     <td className="hidden px-4 py-3 lg:table-cell">

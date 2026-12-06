@@ -90,9 +90,15 @@ function mapLocation(
 ): string | undefined {
   if (!location) return country ?? undefined;
   const parents = location.parents ?? [];
-  const city = location.level === 3 ? location.name : parents.find((p) => p.level === 3)?.name;
-  const district = location.level === 4 ? location.name : parents.find((p) => p.level === 4)?.name;
-  return city ?? district ?? country ?? undefined;
+  const name = (row?: { name?: string | null; defaultName?: string | null }) => {
+    const preferred = typeof row?.defaultName === "string" ? row.defaultName.trim() : "";
+    const fallback = typeof row?.name === "string" ? row.name.trim() : "";
+    return preferred || fallback || undefined;
+  };
+  const city = location.level === 3 ? name(location) : name(parents.find((p) => p.level === 3));
+  const district = location.level === 4 ? name(location) : name(parents.find((p) => p.level === 4));
+  const province = location.level === 2 ? name(location) : name(parents.find((p) => p.level === 2));
+  return city ?? district ?? province ?? name(location) ?? country ?? undefined;
 }
 
 /** Canonical public job URL derived from the job UUID. */
@@ -111,8 +117,9 @@ type RawSalary = {
 
 type RawLocation = {
   name?: string | null;
+  defaultName?: string | null;
   level?: number | null;
-  parents?: Array<{ name?: string | null; level?: number | null }>;
+  parents?: Array<{ name?: string | null; defaultName?: string | null; level?: number | null }>;
 };
 
 type HarEntry = {
@@ -148,12 +155,19 @@ type RawJob = {
   location?: RawLocation | null;
   country?: { name?: string | null; code?: string | null };
   CompanyId?: string | null;
-  company?: { id: string; name?: string | null; brandName?: string | null } | null; // GraphQL
+  company?: RawCompanyReference | null; // GraphQL
   links?: {
-    company?: { id: string; name?: string | null; brandName?: string | null } | null;
+    company?: RawCompanyReference | null;
     jobSalaries?: RawSalary[];
     city?: { name?: string | null } | null;
   } | null;
+};
+
+type RawCompanyReference = {
+  id?: string;
+  name?: string | null;
+  brandName?: string | null;
+  hierarchicalLocation?: RawLocation | null;
 };
 
 type RawApplication = {
@@ -171,7 +185,12 @@ type RawApplication = {
   }> | null;
 };
 
-type RawCompany = { id: string; name?: string | null; brandName?: string | null };
+type RawCompany = {
+  id: string;
+  name?: string | null;
+  brandName?: string | null;
+  hierarchicalLocation?: RawLocation | null;
+};
 type CompanyInfo = { name?: string; location?: string };
 type CompanyLookup = Record<string, CompanyInfo | undefined>;
 
@@ -204,8 +223,10 @@ function collectCompanies(json: unknown, bucket: CompanyLookup) {
   if (!Array.isArray(list)) return;
   for (const c of list as RawCompany[]) {
     if (!isUuid(c?.id)) continue;
-    const city = mapLocation((c as unknown as { hierarchicalLocation?: RawLocation }).hierarchicalLocation);
-    bucket[c.id] = { name: c.brandName?.trim() || c.name?.trim() || undefined, location: city };
+    bucket[c.id] = {
+      name: c.brandName?.trim() || c.name?.trim() || undefined,
+      location: mapLocation(c.hierarchicalLocation),
+    };
   }
 }
 
@@ -219,15 +240,15 @@ function normalizeApplication(
 
   // Company sources, best first: GraphQL inline → JSON:API links inline →
   // the separately-fetched /api/companies payloads.
-  const inlineCompany =
-    job!.company ?? job!.links?.company ?? (undefined as unknown as null);
-  const company =
-    inlineCompany
-      ? ({ name: inlineCompany.brandName?.trim() || inlineCompany.name?.trim() || undefined } as CompanyInfo)
-      : job!.CompanyId
-        ? companies[job!.CompanyId]
-        : undefined;
-  const jobsCity = mapLocation(job!.location, job!.country?.name) ?? (job!.links?.city ? job!.links.city.name ?? undefined : undefined);
+  const inlineCompany = job!.company ?? job!.links?.company;
+  const linkedCompany = companies[job!.CompanyId || inlineCompany?.id || ""];
+  const company: CompanyInfo | undefined = inlineCompany || linkedCompany
+    ? {
+        name: inlineCompany?.brandName?.trim() || inlineCompany?.name?.trim() || linkedCompany?.name,
+        location: mapLocation(inlineCompany?.hierarchicalLocation) ?? linkedCompany?.location,
+      }
+    : undefined;
+  const jobLocation = job!.links?.city?.name || mapLocation(job!.location, job!.country?.name);
 
   let timeline: PlatformStatusEvent[] | undefined;
   if (Array.isArray(raw.applicationStatusTracking)) {
@@ -252,7 +273,8 @@ function normalizeApplication(
     // Brand name is what the user sees on Glints ("Migoz Group");
     // fall back to the legal entity name.
     companyName: company?.name ?? "Unknown Company",
-    location: jobsCity ?? company?.location,
+    location: jobLocation,
+    companyLocation: company?.location,
     employmentType: mapEmploymentType(job!.type),
     salary: formatSalary(job!.salaries ?? job!.links?.jobSalaries),
     jobUrl: glintsJobUrl(job!.id),
@@ -302,6 +324,7 @@ function mergeCandidate(
     jobTitle: next.jobTitle.length > prev.jobTitle.length ? next.jobTitle : prev.jobTitle,
     companyName: prev.companyName !== "Unknown Company" ? prev.companyName : next.companyName,
     location: prev.location ?? next.location,
+    companyLocation: prev.companyLocation ?? next.companyLocation,
     employmentType: prev.employmentType ?? next.employmentType,
     salary: prev.salary ?? next.salary,
     jobUrl: prev.jobUrl || next.jobUrl,
@@ -350,6 +373,20 @@ export function createGlintsAggregator() {
       collectCompanies(json, companies);
       companiesSeen = Math.max(companiesSeen, agg.companiesFound - before);
     },
+
+    /** Fill missing application locations from GET /api/v2/job/{id}. */
+    absorbJobLocations(jobs: unknown) {
+      const rows = Array.isArray(jobs) ? jobs : [jobs];
+      const locations = new Map<string, string>();
+      for (const row of rows as Array<{ id?: string; location?: RawLocation | null }>) {
+        if (!isUuid(row?.id)) continue;
+        const location = mapLocation(row.location);
+        if (location) locations.set(row.id, location);
+      }
+      for (const candidate of byId.values()) {
+        if (!candidate.location) candidate.location = locations.get(candidate.jobExternalId);
+      }
+    },
   };
   void companiesSeen;
   return agg;
@@ -372,15 +409,17 @@ export function extractGlintsCandidates(har: unknown): {
   // typically appear *after* the list entries that need them.
   const appLists: unknown[] = [];
   const details: unknown[] = [];
+  const jobDetails: unknown[] = [];
 
   for (const entry of entries) {
     const url = entry?.request?.url;
     if (typeof url !== "string" || !entry.response) continue;
     const isDetail = /\/api\/me\/applications\/[0-9a-f-]{36}/i.test(url);
     const isCompanies = /\/api\/companies\b/i.test(url);
+    const isJobDetail = /\/api\/v2\/job\/[0-9a-f-]{36}(?:\?|$)/i.test(url);
     const isList = url.includes("/api/me/applications") && !isDetail;
     const isGraphQL = url.includes("/api/graphql") && url.includes("getApplications");
-    if (!isDetail && !isCompanies && !isList && !isGraphQL) continue;
+    if (!isDetail && !isCompanies && !isList && !isGraphQL && !isJobDetail) continue;
 
     const json = decodeEntry(entry) as
       | (ParsedJson & { getApplications?: { data?: unknown } })
@@ -389,6 +428,9 @@ export function extractGlintsCandidates(har: unknown): {
 
     if (isCompanies) {
       agg.absorbCompanies(json);
+    } else if (isJobDetail) {
+      const data = (json as ParsedJson)?.data;
+      if (data) jobDetails.push(data);
     } else if (isGraphQL) {
       const graphQlBody = (json as { data?: { getApplications?: { data?: unknown } } }).data;
       appLists.push(graphQlBody?.getApplications?.data);
@@ -401,6 +443,7 @@ export function extractGlintsCandidates(har: unknown): {
 
   for (const list of appLists) agg.takeApplications(list);
   for (const data of details) if (data) agg.takeApplications([data]);
+  agg.absorbJobLocations(jobDetails);
 
   return { candidates: agg.candidates, companiesFound: agg.companiesFound };
 }

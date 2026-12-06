@@ -60,6 +60,7 @@ export default async function ApplicationsPage({
     companyName: app.companyName,
     platform: app.platform,
     location: app.location,
+    companyLocation: app.companyLocation,
     jobUrl: app.jobUrl,
     appliedAt: app.appliedAt.toISOString(),
     appliedAtUnknown: "appliedAtUnknown" in app && app.appliedAtUnknown === true,

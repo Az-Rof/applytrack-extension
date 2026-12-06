@@ -3,8 +3,8 @@
   sendIndeedDetails(event.data);
 });
 
-function sendIndeedDetails({ jobKey, employmentType, salary }) {
-  void chrome.runtime.sendMessage({ type: "APPLYTRACK_INDEED_DETAILS", jobKey, employmentType, salary }).catch(() => {});
+function sendIndeedDetails({ jobKey, employmentType, salary, location }) {
+  void chrome.runtime.sendMessage({ type: "APPLYTRACK_INDEED_DETAILS", jobKey, employmentType, salary, location }).catch(() => {});
 }
 
 document.addEventListener("click", (event) => {

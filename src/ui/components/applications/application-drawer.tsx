@@ -168,6 +168,7 @@ export function ApplicationDrawer({
                 <p className="mt-0.5 text-sm text-slate-600 dark:text-zinc-300">
                   {detail.companyName} · {detail.platform}
                   {detail.location ? ` · ${detail.location}` : ""}
+                  {detail.companyLocation ? ` · Company location: ${detail.companyLocation}` : ""}
                 </p>
                 <p className="mt-1 text-xs text-slate-400 dark:text-zinc-500">
                   {detail.appliedAtUnknown ? "Applied date unavailable" : "Applied " + formatAppliedDate(detail, true)}

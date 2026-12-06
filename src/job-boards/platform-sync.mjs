@@ -36,7 +36,8 @@ function cleanCandidate(platform, row, now) {
   return {
     ...row, jobTitle, companyName, platform, jobUrl: url.href,
     externalId: text(row.externalId) || id,
-    location: text(row.location), employmentType: text(row.employmentType, 100), salary: text(row.salary, 100),
+    location: text(row.location), companyLocation: text(row.companyLocation),
+    employmentType: text(row.employmentType, 100), salary: text(row.salary, 100),
     jobFlag: row.jobFlag === undefined ? undefined : text(row.jobFlag),
     appliedAt: date(row.appliedAt) ?? now, observedAt: date(row.observedAt),
     reportedAppliedAt: date(row.appliedAt),
@@ -90,7 +91,7 @@ export function sourceRows(platform, payload, trigger) {
       if (!/^\d{1,24}$/.test(job?.id ?? "") || !validSegment(job.companyCode) ||
         !validSegment(job.slug) || !date(job.appliedAt)) return [];
       return [{
-        jobTitle: job.jobTitle, companyName: job.companyName, externalId: String(job.id), appliedAt: job.appliedAt,
+        jobTitle: job.jobTitle, companyName: job.companyName, location: job.location, externalId: String(job.id), appliedAt: job.appliedAt,
         jobUrl: "https://www.kalibrr.id/c/" + encodeURIComponent(job.companyCode) + "/jobs/" + job.id + "/" + encodeURIComponent(job.slug),
         jobClosed: typeof job.jobClosed === "boolean" ? job.jobClosed : undefined,
         employmentType: job.tenure, salary: kalibrrSalary(job),
@@ -157,7 +158,7 @@ function historyFor(row, existing, now, trigger) {
 
 function enrich(existing, row, now) {
   const result = { ...existing };
-  for (const field of ["jobUrl", "location", "employmentType", "salary"]) {
+  for (const field of ["jobUrl", "location", "companyLocation", "employmentType", "salary"]) {
     if (!result[field] && row[field]) result[field] = row[field];
   }
   const id = postingId(row.platform, row.jobUrl);
@@ -209,6 +210,7 @@ export function applyPlatformRows(data, platform, raw, trigger = "sync", now = n
       data.applications.push({
         id: crypto.randomUUID(), platform, jobUrl: row.jobUrl, jobTitle: row.jobTitle,
         companyName: row.companyName, location: row.location, salary: row.salary, employmentType: row.employmentType,
+        ...(row.companyLocation ? { companyLocation: row.companyLocation } : {}),
         externalId: row.externalId, notes: "", archived: false, jobClosed: row.jobClosed === true, jobFlag: row.jobFlag ?? "",
         appliedAt: row.appliedAt, updatedAt: now, status: row.status, statusManual: false,
         ...(platform === "LinkedIn" && row.status === "APPLIED" && !row.reportedAppliedAt ? { appliedAtUnknown: true } : {}),

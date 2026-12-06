@@ -30,7 +30,12 @@
     }
   }
 
-  const address = [posting?.jobLocation].flat()[0]?.address;
+  const addresses = [posting?.jobLocation].flat().map((place) => {
+    const address = place?.address;
+    if (typeof address === "string") return compact(address);
+    const parts = [address?.addressLocality, address?.addressRegion].map(compact).filter(Boolean);
+    return [...new Set(parts)].join(", ") || compact(address?.addressCountry?.name ?? address?.addressCountry);
+  }).filter(Boolean);
   const host = location.hostname;
   const platforms = [
     [/(^|\.)linkedin\.com$/, "LinkedIn", ".job-details-jobs-unified-top-card__company-name"],
@@ -50,7 +55,9 @@
   return {
     jobTitle: (compact(posting?.title) || text("h1") || meta("og:title")).slice(0, 200),
     companyName: (compact(posting?.hiringOrganization?.name) || (companySelector ? text(companySelector) : "")).slice(0, 200),
-    location: [address?.addressLocality, address?.addressRegion].map(compact).filter(Boolean).join(", ").slice(0, 200),
+    location: ([...new Set(addresses)].join(" · ") ||
+      text('[data-automation="job-detail-location"], [data-testid="job-location"], [data-test-job-location], .topcard__flavor--bullet, [data-testid="jobsearch-JobInfoHeader-companyLocation"]') ||
+      (posting?.jobLocationType === "TELECOMMUTE" ? "Remote" : "")).slice(0, 200),
     platform: platform ?? host.slice(0, 100),
     employmentType: employmentType.slice(0, 100),
     salary: ([compact(salary?.currency), structuredSalary, compact(pay?.unitText)].filter(Boolean).join(" ") ||

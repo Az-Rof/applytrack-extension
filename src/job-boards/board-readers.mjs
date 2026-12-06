@@ -12,6 +12,22 @@ async function scriptResult(tab, func, args = []) {
   return entry?.result;
 }
 
+export async function fetchKalibrrPostingLocation(tab, origin, id) {
+  return scriptResult(tab, async (expectedOrigin, jobId) => {
+    if (location.origin !== expectedOrigin || !/^\d{1,24}$/.test(jobId)) return "";
+    const response = await fetch("/kjp/jobs/" + jobId, {
+      credentials: "same-origin", redirect: "error", signal: AbortSignal.timeout(4_000),
+      headers: { Accept: "application/json" },
+    });
+    if (!response.ok) return "";
+    const job = await response.json();
+    if (String(job?.id) !== jobId) return "";
+    const address = [job.google_location?.formatted_address, job.google_location?.raw_string]
+      .find((value) => typeof value === "string" && value.trim());
+    return address?.trim().slice(0, 200) ?? "";
+  }, [origin, id]).catch(() => "");
+}
+
 async function readLinkedIn(tab) {
   const stage = linkedInStage(tab.url) ?? "applied";
   const ownTab = !linkedInStage(tab.url);
@@ -101,10 +117,10 @@ async function readIndeed(tab) {
   }
 }
 
-export async function fetchBoardRows(tab, platform) {
+export async function fetchBoardRows(tab, platform, glintsKnownLocationIds) {
   if (platformForUrl(tab.url) !== platform) throw new Error("The active tab changed. Open the job board and try again.");
   switch (platform) {
-    case "Glints": return pullGlintsPayloads();
+    case "Glints": return pullGlintsPayloads(glintsKnownLocationIds);
     case "JobStreet": return readJobStreet(tab);
     case "LinkedIn": return readLinkedIn(tab);
     case "Indeed": return readIndeed(tab);

@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { readJobPage } from "../src/job-boards/capture.mjs";
 import { boards } from "../src/job-boards/platforms.mjs";
+import { readApplicationsWorkbook, writeApplicationsWorkbook } from "../src/ui/spreadsheet.ts";
 
 const executable = process.argv[2];
 if (!executable) throw new Error("Pass the path to a Chromium browser that supports unpacked extensions.");
@@ -291,6 +292,60 @@ try {
   await withNavigation(() => expectOk("unlock", { password: secondPassword }));
   await heading("Local settings");
   assert.equal(await evaluate("location.pathname + location.hash"), "/dashboard.html#/settings");
+  await evaluate(`(() => {
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (!this.download.endsWith(".xlsx")) return click.call(this);
+      window.excelDownload = fetch(this.href).then((response) => response.arrayBuffer());
+      HTMLAnchorElement.prototype.click = click;
+    };
+    [...document.querySelectorAll("button")].find((button) => button.textContent === "Export Excel").click();
+  })()`);
+  const bytes = await until(() => evaluate("window.excelDownload?.then((value) => Array.from(new Uint8Array(value)))"));
+  const exported = await readApplicationsWorkbook(Uint8Array.from(bytes).buffer);
+  assert.equal(exported.length, 1);
+  assert.equal(exported[0].jobTitle, "Developer");
+  assert.equal(exported[0].status, "INTERVIEW");
+  assert.equal(exported[0].appliedAt, restored.applications[0].appliedAt);
+
+  const workbook = await writeApplicationsWorkbook([
+    restored.applications[0],
+    { ...restored.applications[0], id: "", jobTitle: "Excel analyst", jobUrl: "https://example.org/job",
+      salary: "Rp 5.000.000 per month", employmentType: "Contract", location: "Bandung", companyLocation: "Jakarta",
+      notes: "=Plain text", appliedAtUnknown: true },
+  ]);
+  const importBytes = Buffer.from(await workbook.arrayBuffer()).toString("base64");
+  async function previewExcel() {
+    await evaluate(`(() => {
+      [...document.querySelectorAll("button")].find((button) => button.textContent === "Import Excel").click();
+    })()`);
+    await until(() => evaluate("Boolean(document.querySelector('[name=excelFile]'))"));
+    await evaluate(`(() => {
+      const input = document.querySelector("[name=excelFile]");
+      const transfer = new DataTransfer();
+      const bytes = Uint8Array.from(atob(${JSON.stringify(importBytes)}), (char) => char.charCodeAt(0));
+      transfer.items.add(new File([bytes], "applications.xlsx"));
+      input.files = transfer.files;
+      input.form.requestSubmit();
+    })()`);
+  }
+  await previewExcel();
+  await until(() => evaluate("document.querySelector('[role=status]')?.textContent.includes('1 new · 1 duplicate to skip')"));
+  assert.equal((await expectOk("read")).applications.length, 1);
+  await evaluate("[...document.querySelectorAll('button')].find((button) => button.textContent === 'Import applications').click()");
+  const importedExcel = await until(async () => (await expectOk("read")).applications.find(({ jobTitle }) => jobTitle === "Excel analyst"));
+  assert.equal(importedExcel.salary, "Rp 5.000.000 per month");
+  assert.equal(importedExcel.employmentType, "Contract");
+  assert.equal(importedExcel.location, "Bandung");
+  assert.equal(importedExcel.companyLocation, "Jakarta");
+  assert.equal(importedExcel.notes, "=Plain text");
+  assert.equal(importedExcel.appliedAtUnknown, true);
+  assert.equal((await expectOk("read")).applications[0].history.length, 2);
+  await previewExcel();
+  await until(() => evaluate("document.querySelector('[role=status]')?.textContent.includes('0 new · 2 duplicates')"));
+  assert.equal(await evaluate("[...document.querySelectorAll('button')].find((button) => button.textContent === 'Import applications').disabled"), true);
+  await expectOk("delete-application", { id: importedExcel.id });
+  console.log("Chrome Excel settings passed export, import preview, importing a new row, and duplicate prevention.");
   for (const [route, title] of [
     ["/applications", "Applications"], ["/analytics", "Analytics"], ["/reminders", "Reminders"],
     ["/insights", "Insights"], ["/sync", "Sync Hub"],
@@ -370,7 +425,7 @@ try {
       job: { id, name: "Test job " + id, company: { name: "Fixture Company", code: "fixture" }, slug: "test-job", active: true },
     });
     const fixtureHosts = [
-      "glints.com", "id.jobstreet.com", "www.linkedin.com", "myjobs.indeed.com", "id.indeed.com", "smartapply.indeed.com", "www.kalibrr.id",
+      "glints.com", "id.jobstreet.com", "www.linkedin.com", "myjobs.indeed.com", "id.indeed.com", "smartapply.indeed.com", "jobseeker.kalibrr.com",
     ];
     await site.call("Fetch.enable", { patterns: fixtureHosts.map((host) => ({ urlPattern: "https://" + host + "/*" })) });
     site.on("Fetch.requestPaused", ({ requestId, request }) => {
@@ -395,17 +450,23 @@ try {
         "@type": "JobPosting", title: "Capture fixture", hiringOrganization: { name: "Fixture Company" },
       }) + "</script>";
       const apply = posting + '<main><button id="apply">Apply</button><button id="submit">Submit application</button><h2 id="result"></h2></main>';
-      if (url.hostname === "www.kalibrr.id" && api) {
-        const job = { ...row(id).job, tenure: "Full time", base_salary: 5000000, salary_currency: "IDR", salary_shown: true };
+      if (url.hostname === "jobseeker.kalibrr.com" && api) {
+        const job = { ...row(id).job, tenure: "Full time", base_salary: 5000000, salary_currency: "IDR", salary_shown: true,
+          google_location: { formatted_address: "Bandung, Indonesia" } };
+        const submittedJob = { ...job, google_location: ["456", "457"].includes(id) ? null : job.google_location };
         if (!kalibrrSignedIn && request.method === "GET") responseCode = 401;
+        if (url.pathname === "/kjp/jobs/457") responseCode = 404;
         body = JSON.stringify(url.pathname.startsWith("/kjp") ? job :
-          request.method === "POST" ? { ...row(id), job } :
+          request.method === "POST" ? { ...row(id), job: submittedJob } :
           [row("456", "For Interview"), row("789"), ...(kalibrrRetryRow ? [row("790")] : [])]);
       } else if (url.hostname === "id.jobstreet.com") {
-        const data = request.postData === "submit" ? { submitApplication: { applicationId: "fixture-application" } } :
-          request.postData === "details" ? { jobDetails: { job: { id: "888", workTypes: { label: "Kontrak/Temporer" }, salary: { label: "Rp 5 juta" } } } } :
+        const submitted = ["submit", "failed-submit"].includes(request.postData);
+        const data = submitted ? { submitApplication: { applicationId: "fixture-application" } } :
+          request.postData === "details" ? { jobDetails: { job: { id: "888", workTypes: { label: "Kontrak/Temporer" },
+            salary: { label: "Rp 5 juta" }, location: { label: "Jakarta Selatan" } } } } :
             { viewer: { appliedJobs: { edges: [{ node: seek }] } } };
-        body = api ? JSON.stringify([{ data }]) :
+        const errors = request.postData === "failed-submit" ? [{ message: "Fixture submission rejected" }] : undefined;
+        body = api ? JSON.stringify([{ data, errors }]) :
           url.pathname.includes("/job/") ? '<!doctype html><title>Capture fixture</title>' + apply :
             body + '<script>fetch("/graphql", {method:"POST"})</script>';
         if (api && !request.postData) body = JSON.stringify({ data });
@@ -420,7 +481,8 @@ try {
           JSON.stringify({ jobInfo: { jk: key, jobTitle: "Smart Apply fixture", jobCompany: "Fixture Company" } }) + ';</script>';
       } else if (url.hostname === "id.indeed.com" && api) {
         body = JSON.stringify([{ data: { viewjob: {
-          job: { key: "1234567890abcdef", compensation: { formattedText: "Rp 3.200.000 per month" } },
+          job: { key: "1234567890abcdef", compensation: { formattedText: "Rp 3.200.000 per month" },
+            location: { formatted: { long: "Surabaya, Jawa Timur" } } },
           details: { jobTypeAndShiftSchedule: { jobTypes: ["Full-time"] } },
         } } }]);
       } else if (url.hostname === "id.indeed.com" && url.searchParams.has("vjk")) {
@@ -434,13 +496,16 @@ try {
             '<a href="/jobs/view/678?trk=tracker">View job</a><p>Did you finish applying?</p><button id="confirm">Yes</button></article>' +
             '<div id="notice" role="status"></div></main>' :
             '<!doctype html><title>Job board fixture</title><main><div><a href="/jobs/view/345">Developer</a><div>Fixture Company</div>' +
+            '<div data-test-job-location>Semarang, Central Java</div>' +
             '<div>Dilamar <span>2j yang lalu</span><span>(Diposting 1mgg yang lalu)</span></div></div>' +
             '<div><a href="/jobs/view/346">Data Engineer</a><div>Fixture Company</div>' +
             '<div>Dilamar 1h yang lalu (Dibagikan 2mgg yang lalu)</div></div></main>';
+      } else if (url.hostname === "glints.com" && url.pathname === "/id/user/applications") {
+        body = '<!doctype html><title>My applications</title><main><div role="status">Lamaranmu berhasil dikirim!</div></main>';
       } else if (url.hostname === "glints.com" && url.pathname.startsWith("/id/opportunities/jobs/")) {
         body = '<!doctype html><title>Capture fixture</title>' + posting +
           '<main><button id="apply">Lamar Cepat</button><div id="result" role="status"></div></main>' +
-          '<script>document.querySelector("#apply").onclick=()=>{const status=document.querySelector("#result"); status.textContent="Lamaranmu berhasil dikirim!"; setTimeout(()=>status.textContent="",120)}</script>';
+          '<script>document.querySelector("#apply").onclick=()=>setTimeout(()=>location.href="/id/user/applications",250)</script>';
       }
       void site.call("Fetch.fulfillRequest", {
         requestId, responseCode, body: Buffer.from(body).toString("base64"),
@@ -468,18 +533,29 @@ try {
       await site.call("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...result.value });
     }
     try {
-      const tabId = await openFixture("https://www.kalibrr.id/c/fixture/jobs/456/test-job");
+      const tabId = await openFixture("https://jobseeker.kalibrr.com/c/fixture/jobs/456/test-job");
       const submit = (id) => site.call("Runtime.evaluate", {
         expression: "fetch('/api/candidate/job_applications/" + id + "', {method:'POST'}).then(r=>r.status)",
         awaitPromise: true, returnByValue: true,
       });
       await submit("456");
-      await until(async () => (await expectOk("read")).applications.some(({ externalId }) => externalId === "456"));
+      const captured = await until(async () => (await expectOk("read")).applications.find(({ externalId, location }) =>
+        externalId === "456" && location === "Bandung, Indonesia"));
+      assert.equal(captured.history.length, 1);
+      assert.equal(captured.status, "APPLIED");
+      await submit("457");
+      const withoutLocation = await until(async () => (await expectOk("read")).applications.find(({ externalId }) => externalId === "457"));
+      assert.equal(withoutLocation.location, "");
+      await expectOk("delete-application", { id: withoutLocation.id });
+      await expectOk("save-application", { id: captured.id, location: "" });
       const sync = await expectOk("sync-board", { platform: "Kalibrr", tabId });
       assert.equal(sync.created, 1);
       assert.equal(sync.updated, 1);
+      const backfilled = (await expectOk("read")).applications.find(({ id }) => id === captured.id);
+      assert.equal(backfilled.location, "Bandung, Indonesia", "Kalibrr sync fills an existing empty location");
       assert.ok((await expectOk("read")).applications.some(({ externalId, employmentType, salary }) =>
         externalId === "789" && employmentType === "Full time" && salary.includes("5.000.000")));
+      assert.equal((await expectOk("read")).applications.find(({ externalId }) => externalId === "789").location, "Bandung, Indonesia");
       const repeated = await expectOk("sync-board", { platform: "Kalibrr", tabId });
       assert.equal(repeated.unchanged, 2);
       await withNavigation(() => expectOk("lock"));
@@ -499,7 +575,7 @@ try {
       kalibrrSignedIn = true;
       kalibrrRetryRow = true;
       await browser.call("Target.activateTarget", { targetId: fixture.targetId });
-      await openFixture("https://www.kalibrr.id/c/fixture/jobs/790/test-job");
+      await openFixture("https://jobseeker.kalibrr.com/c/fixture/jobs/790/test-job");
       await until(async () => (await expectOk("read")).applications.some(({ externalId }) => externalId === "790"));
       console.log("Chrome platform fixture passed Kalibrr automatic capture, local sync, duplicate checks, and locked capture pause.");
       for (const [platform, url] of [
@@ -518,6 +594,7 @@ try {
             const html = '<script>window.SEEK_REDUX_DATA = ' + JSON.stringify({
               jobdetails: { result: { job: {
                 id: "987", workTypes: { label: "Kontrak/Temporer" }, salary: { label: "Rp 5 juta" },
+                location: { label: "Jakarta Raya" },
               } } },
             }) + ';</script>';
             await browser.call("Runtime.evaluate", {
@@ -528,6 +605,7 @@ try {
             const item = (await expectOk("read")).applications.find(({ externalId }) => externalId === "seek-fixture");
             assert.equal(item.employmentType, "Kontrak/Temporer");
             assert.equal(item.salary, "Rp 5 juta");
+            assert.equal(item.location, "Jakarta Raya");
           } finally {
             await browser.call("Target.detachFromTarget", { sessionId });
           }
@@ -541,7 +619,8 @@ try {
               jobKey: "abcdef9876543210",
               jobInfoWrapperModel: { jobInfoModel: {
                 structuredDataJobSummaryModel: { jobTypeAndShiftSectionApp: { jobType: ["Contract", "Part-time"] } },
-                jobInfoHeaderModel: { salaryCurrency: "IDR", salaryMin: 8000000, salaryMax: 9600000, salaryType: "MONTHLY" },
+                jobInfoHeaderModel: { salaryCurrency: "IDR", salaryMin: 8000000, salaryMax: 9600000, salaryType: "MONTHLY",
+                  formattedLocation: "Bekasi, Jawa Barat" },
               } },
             } }) + ';</script>';
             await browser.call("Runtime.evaluate", {
@@ -556,6 +635,7 @@ try {
             const item = (await expectOk("read")).applications.find(({ externalId }) => externalId === "abcdef9876543210");
             assert.equal(item.employmentType, "Contract, Part-time", "Indeed sync reads job type without a visited posting");
             assert.match(item.salary, /8\.000\.000.*9\.600\.000.*\/ month/, "Indeed sync reads the Indonesian monthly salary");
+            assert.equal(item.location, "Bekasi, Jawa Barat");
           } finally {
             await browser.call("Target.detachFromTarget", { sessionId });
           }
@@ -564,6 +644,7 @@ try {
       }
       console.log("Chrome platform fixtures passed JobStreet, LinkedIn, and Indeed history sync.");
       const linkedinApplied = (await expectOk("read")).applications.find(({ externalId }) => externalId === "345");
+      assert.equal(linkedinApplied.location, "Semarang, Central Java");
       assert.notEqual(linkedinApplied.appliedAtUnknown, true, "Read the relative Applied time from LinkedIn");
       const age = Date.now() - Date.parse(linkedinApplied.appliedAt);
       assert.ok(age >= 2 * 3_600_000 && age < 2 * 3_600_000 + 60_000, "Use Applied, independent of the posting age");
@@ -583,14 +664,27 @@ try {
               id: "61d8606e-336e-44b5-9061-8d5df3f0cc1b", createdAt: "2026-11-15", status: "IN_REVIEW",
               job: {
                 id: "30c71169-4dc1-4ce4-b526-15d05c6349d1", title: "Glints fixture",
-                company: { name: "Fixture Company" },
+                CompanyId: "7b739f3b-12a2-442f-b51a-eb642c1217bb",
               },
             };
+            globalThis.fixtureGlintsLocationRequests = 0;
+            globalThis.fixtureGlintsJobLocationReady = false;
             globalThis.fetch = async (url) => {
               const path = new URL(url);
               if (path.origin !== "https://glints.com") throw new Error("Unexpected request: " + url);
               if (path.pathname === "/api/me/applications") return Response.json({ count: 1, data: [row] });
               if (path.pathname === "/api/me/applications/" + row.id) return Response.json({ data: row });
+              if (path.pathname === "/api/companies" && path.searchParams.get("includeHierarchicalLocation") === "true" &&
+                JSON.parse(path.searchParams.get("attributes")).includes("LocationId")) {
+                return Response.json({ data: [{ id: row.job.CompanyId, name: "Fixture Company",
+                  hierarchicalLocation: { level: 3, defaultName: "Jakarta Selatan" } }] });
+              }
+              if (path.pathname === "/api/v2/job/" + row.job.id) {
+                globalThis.fixtureGlintsLocationRequests++;
+                if (!globalThis.fixtureGlintsJobLocationReady) return new Response("", { status: 404 });
+                return Response.json({ data: { id: row.job.id, location: { level: 4, name: "Gondokusuman",
+                  parents: [{ level: 3, name: "Yogyakarta" }] } } });
+              }
               throw new Error("Unexpected Glints endpoint: " + path.pathname);
             };
             return true;
@@ -598,7 +692,23 @@ try {
         }, sessionId);
         assert.equal(mocked.result.value, true);
         assert.equal((await expectOk("sync-board", { platform: "Glints", tabId: glintsTab })).created, 1);
-        assert.ok((await expectOk("read")).applications.some(({ platform, status }) => platform === "Glints" && status === "HR_SCREENING"));
+        const imported = (await expectOk("read")).applications.find(({ platform }) => platform === "Glints");
+        assert.equal(imported.status, "HR_SCREENING");
+        assert.equal(imported.companyLocation, "Jakarta Selatan");
+        assert.equal(imported.location, "");
+        await evaluate("document.querySelector('nav a[href=\"#/applications\"]').click()");
+        await heading("Applications");
+        assert.ok(await evaluate("Array.from(document.querySelectorAll('td')).some(cell => cell.textContent.trim() === 'Company: Jakarta Selatan')"));
+        await browser.call("Runtime.evaluate", { expression: "globalThis.fixtureGlintsJobLocationReady = true" }, sessionId);
+        assert.equal((await expectOk("sync-board", { platform: "Glints", tabId: glintsTab })).updated, 1);
+        const enriched = (await expectOk("read")).applications.find(({ id }) => id === imported.id);
+        assert.equal(enriched.location, "Yogyakarta");
+        assert.equal(enriched.companyLocation, "Jakarta Selatan");
+        assert.equal((await expectOk("sync-board", { platform: "Glints", tabId: glintsTab })).unchanged, 1);
+        const locationRequests = await browser.call("Runtime.evaluate", {
+          expression: "globalThis.fixtureGlintsLocationRequests", returnByValue: true,
+        }, sessionId);
+        assert.equal(locationRequests.result.value, 2);
         console.log("Chrome platform fixture passed Glints history sync.");
       } finally {
         await browser.call("Target.detachFromTarget", { sessionId });
@@ -633,15 +743,18 @@ try {
             await site.call("Runtime.evaluate", { expression: "fetch('/graphql',{method:'POST',body:'submit'}).then(r=>r.json())", awaitPromise: true });
           }
         }
-        const application = await until(async () => (await expectOk("read")).applications.find(({ externalId }) => externalId === id));
+        const application = await until(async () => (await expectOk("read")).applications.find(({ externalId }) => externalId === id))
+          .catch((error) => { throw new Error(platform + " application was not captured", { cause: error }); });
         assert.equal(application.status, platform === "LinkedIn" ? "CLICKED_APPLY" : "APPLIED");
         if (platform === "JobStreet") {
           assert.equal(application.employmentType, "Kontrak/Temporer");
           assert.equal(application.salary, "Rp 5 juta");
+          assert.equal(application.location, "Jakarta Selatan");
         }
         if (platform === "Indeed") {
           assert.equal(application.employmentType, "Full-time");
           assert.equal(application.salary, "Rp 3.200.000 per month");
+          assert.equal(application.location, "Surabaya, Jawa Timur");
           await expectOk("save-application", { id: application.id, salary: "", employmentType: "Part-time" });
           await openFixture("https://id.indeed.com/jobs");
           await site.call("Runtime.evaluate", { expression: "fetch('/graphql').then(r=>r.json())", awaitPromise: true });
@@ -651,6 +764,35 @@ try {
           assert.equal(enriched.employmentType, "Part-time");
           assert.equal(enriched.history.length, application.history.length);
         }
+      }
+      for (const [id, samePage] of [["889", true], ["890", false]]) {
+        const url = "https://id.jobstreet.com/id/job/" + id;
+        await openFixture(url);
+        await clickFixture("#apply");
+        assert.equal((await expectOk("read")).applications.some(({ externalId }) => externalId === id), false);
+        if (samePage) {
+          await site.call("Runtime.evaluate", {
+            expression: "fetch('/graphql', {method:'POST', body:'failed-submit'}).then(r=>r.json())", awaitPromise: true,
+          });
+          await delay(100);
+          assert.equal((await expectOk("read")).applications.some(({ externalId }) => externalId === id), false);
+          await site.call("Runtime.evaluate", {
+            expression: "new Promise(resolve => { const request = new XMLHttpRequest(); request.open('POST', '/graphql');" +
+              "request.responseType = 'json'; request.onloadend = resolve; request.send('submit'); })",
+            awaitPromise: true,
+          });
+        } else {
+          await openFixture(url + "/apply");
+          await site.call("Runtime.evaluate", {
+            expression: "document.querySelector('#submit').onclick = () => {" +
+              "const status = document.querySelector('#result'); status.textContent = 'Lamaran kamu sudah berhasil dikirimkan!';" +
+              "setTimeout(() => status.textContent = '', 100); };",
+          });
+          await clickFixture("#submit");
+        }
+        const item = await until(async () => (await expectOk("read")).applications.find(({ externalId }) => externalId === id))
+          .catch((error) => { throw new Error("JobStreet " + (samePage ? "same-page mutation" : "form confirmation") + " was missed", { cause: error }); });
+        assert.equal(item.status, "APPLIED");
       }
       const panelKey = "1234567890abcde1";
       const emptyKey = "1234567890abcde2";
@@ -662,6 +804,34 @@ try {
         assert.equal(item.status, "APPLIED");
         assert.equal(item.salary, jobKey === panelKey ? "Rp. 5.830.000 - Rp. 10.000.000 a month" : "");
         assert.equal(item.employmentType, jobKey === panelKey ? "Full-time" : "");
+      }
+      const fallbackKey = "1234567890abcde3";
+      const fallbackHtml = '<script>window._rootProps = ' + JSON.stringify({
+        preloadedVJData: { jobKey: fallbackKey, jobInfoWrapperModel: { jobInfoModel: {
+          structuredDataJobSummaryModel: { salary: {}, jobTypeAndShiftSectionApp: { jobType: [] } },
+          jobDescriptionSectionModel: { jobDetailsSection: {
+            salaryInfoModel: { formattedText: "Rp 7 juta per bulan" }, jobTypes: ["Kontrak", "Paruh waktu"],
+          } },
+        } } },
+      }) + ';</script>';
+      const fallbackWorker = await until(async () => (await browser.call("Target.getTargets")).targetInfos
+        .find(({ type, url }) => type === "service_worker" && url.endsWith("/worker.mjs")));
+      const { sessionId: fallbackSession } = await browser.call("Target.attachToTarget", { targetId: fallbackWorker.targetId, flatten: true });
+      try {
+        await browser.call("Runtime.evaluate", {
+          expression: "globalThis.originalFixtureFetch = globalThis.fetch; globalThis.fetch = async (url, init) => {" +
+            "const target = new URL(url); return target.pathname === '/viewjob' && target.searchParams.get('jk') === " +
+            JSON.stringify(fallbackKey) + " && init?.credentials === 'include' ? new Response(" +
+            JSON.stringify(fallbackHtml) + ") : new Response('', {status:404}); }",
+        }, fallbackSession);
+        await openFixture("https://smartapply.indeed.com/beta/indeedapply/form/post-apply?jk=" + fallbackKey);
+        const item = await until(async () => (await expectOk("read")).applications
+          .find(({ externalId, salary }) => externalId === fallbackKey && salary));
+        assert.equal(item.salary, "Rp 7 juta per bulan");
+        assert.equal(item.employmentType, "Kontrak, Paruh waktu");
+      } finally {
+        await browser.call("Runtime.evaluate", { expression: "globalThis.fetch = globalThis.originalFixtureFetch; delete globalThis.originalFixtureFetch;" }, fallbackSession);
+        await browser.call("Target.detachFromTarget", { sessionId: fallbackSession });
       }
       console.log("Chrome platform fixtures passed Glints, JobStreet, LinkedIn, and Indeed automatic capture.");
       const linkedinTracker = await openFixture("https://www.linkedin.com/jobs-tracker/?stage=clicked_apply");

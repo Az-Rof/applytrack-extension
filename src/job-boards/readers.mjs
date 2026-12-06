@@ -6,6 +6,12 @@ const MAX_PAGES = 50;
 
 const MAX_DETAILS = 500;
 
+const MAX_JOB_LOCATION_LOOKUPS = 100;
+
+const JOB_LOCATION_CONCURRENCY = 4;
+
+const JOB_LOCATION_TIMEOUT_MS = 5_000;
+
 const PULL_DELAY_MS = 300;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -30,10 +36,11 @@ function detailInclude() {
   );
 }
 
-async function glintsGetJson(path) {
+async function glintsGetJson(path, signal) {
   const res = await fetch(GLINTS_ORIGIN + path, {
     credentials: "include",
     headers: { Accept: "application/json, text/plain, */*" },
+    ...(signal ? { signal } : {}),
   });
   if (res.status === 401) {
     throw new Error("Glints session expired — open glints.com and log in");
@@ -53,7 +60,25 @@ async function glintsGetJson(path) {
   return res.json();
 }
 
-async function pullGlintsPayloads() {
+function hasReadableGlintsLocation(job) {
+  const location = job?.location;
+  const hasText = (value) => typeof value === "string" && Boolean(value.trim());
+  return Boolean(
+    hasText(job?.links?.city?.name)
+    || hasText(location?.name)
+    || hasText(location?.defaultName)
+    || (Array.isArray(location?.parents) &&
+      location.parents.some((parent) => [2, 3, 4].includes(parent?.level) &&
+        (hasText(parent?.name) || hasText(parent?.defaultName))))
+    || hasText(job?.country?.name),
+  );
+}
+
+async function pullGlintsPayloads(knownLocationJobIds = []) {
+  const knownJobIds = new Set(
+    (Array.isArray(knownLocationJobIds) ? knownLocationJobIds : [])
+      .filter((id) => typeof id === "string" && UUID_RE.test(id)),
+  );
   const list = [];
   for (let page = 0; page < MAX_PAGES; page++) {
     const json = await glintsGetJson(
@@ -66,21 +91,26 @@ async function pullGlintsPayloads() {
   }
 
   const applicationIds = [];
+  const jobIds = new Set();
   const companyIds = new Set();
   for (const row of list) {
     if (typeof row?.id === "string" && UUID_RE.test(row.id)) {
       applicationIds.push(row.id);
     }
     const job = row?.job ?? row?.links?.job;
-    const companyId = typeof job?.CompanyId === "string" ? job.CompanyId : null;
-    if (companyId && UUID_RE.test(companyId)) {
+    if (typeof job?.id === "string" && UUID_RE.test(job.id)) {
+      jobIds.add(job.id);
+      if (hasReadableGlintsLocation(job)) knownJobIds.add(job.id);
+    }
+    const companyId = job?.CompanyId ?? job?.company?.id ?? job?.links?.company?.id;
+    if (typeof companyId === "string" && UUID_RE.test(companyId)) {
       companyIds.add(companyId);
     }
   }
 
   const companies = [];
   const attributes = encodeURIComponent(
-    JSON.stringify(["id", "name", "brandName", "logo"]),
+    JSON.stringify(["id", "name", "brandName", "logo", "LocationId"]),
   );
   const companyChunk = [];
   for (const id of companyIds) {
@@ -119,7 +149,41 @@ async function pullGlintsPayloads() {
     await sleep(PULL_DELAY_MS);
   }
 
-  return { list, details, companies };
+  for (const detail of details) {
+    const job = detail?.data?.job ?? detail?.data?.links?.job;
+    if (typeof job?.id === "string" && UUID_RE.test(job.id) && hasReadableGlintsLocation(job)) {
+      knownJobIds.add(job.id);
+    }
+  }
+
+  const jobLocations = [];
+  const missingLocationIds = [...jobIds]
+    .filter((id) => !knownJobIds.has(id))
+    .slice(0, MAX_JOB_LOCATION_LOOKUPS);
+  const locationDeadline = Date.now() + 35_000;
+  for (let start = 0; start < missingLocationIds.length; start += JOB_LOCATION_CONCURRENCY) {
+    const remaining = locationDeadline - Date.now();
+    if (remaining <= 0) break;
+    const batch = missingLocationIds.slice(start, start + JOB_LOCATION_CONCURRENCY);
+    const results = await Promise.all(batch.map(async (id) => {
+      try {
+        const json = await glintsGetJson(
+          `/api/v2/job/${id}`,
+          AbortSignal.timeout(Math.min(JOB_LOCATION_TIMEOUT_MS, remaining)),
+        );
+        return json?.data?.id === id ? json.data : undefined;
+      } catch {
+        // Location enrichment is optional; keep the applications and timelines.
+        return undefined;
+      }
+    }));
+    jobLocations.push(...results.filter(Boolean));
+    if (start + JOB_LOCATION_CONCURRENCY < missingLocationIds.length) {
+      await sleep(PULL_DELAY_MS);
+    }
+  }
+
+  return { list, details, companies, jobLocations };
 }
 
 async function readKalibrrApplications(enrichDetails = false) {
@@ -156,6 +220,7 @@ async function readKalibrrApplications(enrichDetails = false) {
   if (!Array.isArray(rows)) return { error: "Kalibrr did not return an applications list. Sign in and try again." };
   const text = (value, max = 200) => typeof value === "string" ? value.trim().slice(0, max) : "";
   const metadata = (job) => ({
+    location: text(job.google_location?.formatted_address) || text(job.google_location?.raw_string),
     tenure: text(job.tenure, 100),
     baseSalary: typeof job.base_salary === "number" ? job.base_salary : undefined,
     maximumSalary: typeof job.maximum_salary === "number" ? job.maximum_salary : undefined,
@@ -184,7 +249,7 @@ async function readKalibrrApplications(enrichDetails = false) {
     jobs.set(id, candidate);
   }
   if (enrichDetails) {
-    const queue = [...jobs.values()].filter((job) => !job.tenure || job.salaryShown !== true).values();
+    const queue = [...jobs.values()].filter((job) => !job.tenure || job.salaryShown !== true || !job.location).values();
     const timeout = AbortSignal.timeout(12_000);
     await Promise.all(Array.from({ length: Math.min(jobs.size, 6) }, async () => {
       for (const candidate of queue) {
@@ -196,7 +261,10 @@ async function readKalibrrApplications(enrichDetails = false) {
           });
           if (!response.ok) continue;
           const job = await response.json();
-          if (String(job?.id) === candidate.id) Object.assign(candidate, metadata(job));
+          if (String(job?.id) === candidate.id) {
+            const details = metadata(job);
+            Object.assign(candidate, details, { location: details.location || candidate.location });
+          }
         } catch {
           // The main list remains usable if job details are unavailable.
         }
@@ -281,6 +349,7 @@ function readLinkedInTrackerJobs(stage) {
 
     const cell = element.closest("td, [role='cell'], [role='gridcell']");
     let companyLine;
+    let jobLocation;
     let applied = {};
     for (let node = element, depth = 0; node && node !== root && depth < 6; node = node.parentElement, depth++) {
       const postingIds = new Set([...node.querySelectorAll(jobLinkSelector)]
@@ -294,6 +363,8 @@ function readLinkedInTrackerJobs(stage) {
       if (next && !/^(?:posted|diposting|dibagikan|applied|dilamar|add (?:a )?note|tambahkan catatan)\b/i.test(next)) {
         companyLine ||= next;
       }
+      const locationField = node.querySelector('[data-test-job-location], [data-testid="job-location"]');
+      if (locationField?.getClientRects().length) jobLocation ||= linesOf(locationField).join(", ");
       if (node === cell) break;
     }
     if (!companyLine) return;
@@ -303,7 +374,7 @@ function readLinkedInTrackerJobs(stage) {
       id,
       jobTitle: jobTitle.slice(0, 200),
       companyName: companyName.slice(0, 200),
-      location: place.join(" · ").slice(0, 200),
+      location: (jobLocation || place.join(" · ")).slice(0, 200),
       ...applied,
     });
   }

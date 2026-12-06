@@ -5,7 +5,7 @@ import { readBackupFile } from "../vault/backup-file.mjs";
 import { normalizeCode, recoveryCode } from "../vault/crypto.mjs";
 import { lockDurations } from "../applications/model.mjs";
 import { boards } from "../job-boards/platforms.mjs";
-import { request } from "./data.ts";
+import { readData, request } from "./data.ts";
 
 function Panel({ title, children, wide = false }) {
   return <section className={"card space-y-4 p-5" + (wide ? " lg:col-span-2" : "")}>
@@ -29,7 +29,7 @@ function matching(fields, name) {
   return value;
 }
 
-function Form({ children, title, onSubmit, danger = false }) {
+function Form({ children, title, onSubmit, danger = false, disabled = false }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   return <form className="space-y-3" onSubmit={async (event) => {
@@ -47,17 +47,17 @@ function Form({ children, title, onSubmit, danger = false }) {
   }}>
     {children}
     {error && <p className="text-sm text-rose-600 dark:text-rose-300" role="alert">{error}</p>}
-    <button className={danger ? "btn-danger" : "btn-primary"} disabled={busy} type="submit">
+    <button className={danger ? "btn-danger" : "btn-primary"} disabled={busy || disabled} type="submit">
       {busy ? "Working…" : title}
     </button>
   </form>;
 }
 
-function downloadBackup(backup) {
-  const href = URL.createObjectURL(new Blob([JSON.stringify(backup)], { type: "application/json" }));
+function downloadFile(blob, name) {
+  const href = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = href;
-  link.download = "applytrack-backup-" + new Date().toISOString().slice(0, 10) + ".json";
+  link.download = name;
   document.body.append(link);
   link.click();
   link.remove();
@@ -82,7 +82,8 @@ function Backup({ lastBackupAt }) {
     </div>
     {mode === "export" && <Form title="Download encrypted backup" onSubmit={async (fields) => {
       const backup = await request("export", { passphrase: matching(fields, "passphrase") });
-      downloadBackup(backup);
+      const blob = new Blob([JSON.stringify(backup)], { type: "application/json" });
+      downloadFile(blob, "applytrack-backup-" + new Date().toISOString().slice(0, 10) + ".json");
       choose("");
       toast("Encrypted backup prepared");
     }}>
@@ -115,6 +116,72 @@ function Backup({ lastBackupAt }) {
         </select>
       </label>
       <p className="text-sm text-slate-500 dark:text-zinc-400">Replace overwrites local records and preferences.</p>
+      <button className="btn-secondary" type="button" onClick={() => setPreview(null)}>Choose another file</button>
+    </Form>}
+  </Panel>;
+}
+
+function ExcelTransfer() {
+  const [importOpen, setImportOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [preview, setPreview] = useState(null);
+  const { toast } = useToast();
+
+  async function exportExcel() {
+    setExporting(true);
+    try {
+      const { writeApplicationsWorkbook } = await import("./spreadsheet.ts");
+      const { applications } = await readData();
+      const workbook = await writeApplicationsWorkbook(applications);
+      downloadFile(workbook,
+        "applytrack-applications-" + new Date().toISOString().slice(0, 10) + ".xlsx");
+      toast("Excel workbook prepared");
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  return <Panel title="Excel import and export">
+    <p className="text-sm text-slate-500 dark:text-zinc-400">
+      Export your applications as an unencrypted Excel file. The workbook can also serve as an import template.
+    </p>
+    <div className="flex flex-wrap gap-2">
+      <button className="btn-secondary" type="button" disabled={exporting} onClick={exportExcel}>
+        {exporting ? "Preparing Excel…" : "Export Excel"}
+      </button>
+      <button className="btn-secondary" type="button" aria-expanded={importOpen} onClick={() => {
+        setImportOpen(!importOpen);
+        setPreview(null);
+      }}>Import Excel</button>
+    </div>
+    {importOpen && !preview && <Form title="Preview Excel import" onSubmit={async (fields) => {
+      const file = fields.get("excelFile");
+      if (!file?.size || file.size > 10_000_000 || !/\.xlsx$/i.test(file.name)) {
+        throw new Error("Choose an .xlsx workbook up to 10 MB.");
+      }
+      const { readApplicationsWorkbook } = await import("./spreadsheet.ts");
+      const rows = await readApplicationsWorkbook(await file.arrayBuffer());
+      if (!rows.length) throw new Error("The workbook has no applications to import.");
+      setPreview({ rows, ...await request("preview-excel-import", { rows }) });
+    }}>
+      <label className="block"><span className="label">Excel workbook</span>
+        <input className="input" type="file" name="excelFile" accept=".xlsx" required />
+      </label>
+      <p className="text-sm text-slate-500 dark:text-zinc-400">
+        Include Job Title, Company, and Platform in the first row. Dates can be Excel dates or YYYY-MM-DD.
+      </p>
+    </Form>}
+    {importOpen && preview && <Form key="confirm-excel" title="Import applications" disabled={!preview.added} onSubmit={async () => {
+      const { added } = await request("import-excel", { rows: preview.rows, revision: preview.revision });
+      setImportOpen(false);
+      setPreview(null);
+      toast("Imported " + added + (added === 1 ? " application" : " applications"));
+    }}>
+      <p className="text-sm" role="status">
+        {preview.added} new · {preview.duplicates} {preview.duplicates === 1 ? "duplicate" : "duplicates"} to skip
+      </p>
       <button className="btn-secondary" type="button" onClick={() => setPreview(null)}>Choose another file</button>
     </Form>}
   </Panel>;
@@ -237,6 +304,7 @@ export function LocalSettings({ settings }) {
       </Panel>
       <Security />
       <Backup lastBackupAt={settings.lastBackupAt} />
+      <ExcelTransfer />
       <Panel title="Delete local data">
         <p className="text-sm text-slate-500 dark:text-zinc-400">This permanently removes the data in this Chrome profile.</p>
         {reset ? <Form title="Delete local data" danger onSubmit={(fields) => request("reset", { confirmation: fields.get("confirmation") })}>

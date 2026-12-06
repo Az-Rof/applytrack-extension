@@ -55,6 +55,7 @@ export default async function ApplicationDetailPage({
             <p className="mt-1 text-sm text-slate-600 dark:text-zinc-300">
               {app.companyName} · {app.platform}
               {app.location ? ` · ${app.location}` : ""}
+              {app.companyLocation ? ` · Company location: ${app.companyLocation}` : ""}
             </p>
             <p className="mt-1 text-xs text-slate-400 dark:text-zinc-500">
               {"appliedAtUnknown" in app && app.appliedAtUnknown === true

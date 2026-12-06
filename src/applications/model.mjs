@@ -69,6 +69,7 @@ function application(input, legacy = false) {
     companyName: field(input.companyName, 200, true),
     platform: field(input.platform, 100, true),
     location: field(input.location, 200),
+    companyLocation: field(input.companyLocation, 200),
     jobUrl,
     employmentType: field(input.employmentType, 100),
     salary: field(input.salary, 100),
@@ -99,6 +100,59 @@ export function findDuplicate(apps, entry) {
     (posting && entry.platform === app.platform && posting === postingId(app.platform, app.jobUrl)) ||
     (entry.externalId && app.externalId === entry.externalId && app.platform.toLowerCase() === entry.platform.toLowerCase())
   ));
+}
+
+export function importExcelApplications(data, rows, now = new Date().toISOString()) {
+  if (!Array.isArray(rows) || rows.length > 20000) throw new Error("Choose a workbook with up to 20,000 applications.");
+
+  const identityKeys = (entry) => {
+    const url = canonicalUrl(entry.jobUrl);
+    const posting = postingId(entry.platform, entry.jobUrl);
+    const keys = [];
+    if (entry.id) keys.push("id:" + entry.id);
+    if (url) keys.push("url:" + url);
+    if (posting) keys.push("posting:" + entry.platform + ":" + posting);
+    return keys;
+  };
+  const withoutUrlKey = (entry) => JSON.stringify([
+    entry.jobTitle.toLowerCase(), entry.companyName.toLowerCase(), entry.platform.toLowerCase(),
+    entry.appliedAtUnknown ? "" : entry.appliedAt,
+  ]);
+  const known = new Set(data.applications.flatMap(identityKeys));
+  const withoutUrl = new Set(data.applications.filter((entry) => !entry.jobUrl).map(withoutUrlKey));
+  const applications = [];
+
+  for (const [index, row] of rows.entries()) {
+    try {
+      if (!row || typeof row !== "object") throw new Error("Invalid application.");
+      const id = field(row.id, 100);
+      const entry = {
+        ...application({
+          jobTitle: row.jobTitle, companyName: row.companyName, platform: row.platform,
+          location: row.location, companyLocation: row.companyLocation, jobUrl: row.jobUrl, employmentType: row.employmentType,
+          salary: row.salary, notes: row.notes, status: row.status ?? "APPLIED",
+          appliedAt: row.appliedAt || now, appliedAtUnknown: !row.appliedAt,
+          appliedAtApproximate: row.appliedAt ? row.appliedAtApproximate === true : undefined,
+          archived: row.archived, jobClosed: row.jobClosed, jobFlag: row.jobFlag,
+          source: "IMPORT", createdAt: now, lastStatusChangeAt: now,
+        }),
+        id: id || crypto.randomUUID(),
+      };
+      const keys = identityKeys(entry);
+      const fingerprint = !entry.jobUrl && withoutUrlKey(entry);
+      if (keys.some((key) => known.has(key)) || (!id && fingerprint && withoutUrl.has(fingerprint))) continue;
+      for (const key of keys) known.add(key);
+      if (fingerprint) withoutUrl.add(fingerprint);
+      applications.push({
+        ...entry, updatedAt: now,
+        history: [{ id: crypto.randomUUID(), oldStatus: null, newStatus: entry.status, changedAt: now, note: "Imported from Excel" }],
+      });
+    } catch (error) {
+      const number = Number.isInteger(row?.rowNumber) ? row.rowNumber : index + 2;
+      throw new Error("Row " + number + ": " + error.message);
+    }
+  }
+  return { applications, added: applications.length, duplicates: rows.length - applications.length };
 }
 
 export function saveApplication(data, input) {

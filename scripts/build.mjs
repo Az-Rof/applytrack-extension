@@ -50,6 +50,8 @@ try {
       ...bundleOptions,
       entryPoints: { dashboard: "src/ui/dashboard.jsx", popup: "src/ui/popup.mjs" },
       outdir: join(staging, "ui"),
+      splitting: true,
+      chunkNames: "chunks/[name]-[hash]",
       minify: true,
       legalComments: "linked",
       jsx: "automatic",

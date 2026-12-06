@@ -110,12 +110,14 @@ function fromJsonLd() {
               (typeof node.hiringOrganization === "string"
                 ? node.hiringOrganization
                 : node.hiringOrganization?.name) ?? "",
-            location:
-              node.jobLocation?.address?.addressLocality ??
-              (Array.isArray(node.jobLocation)
-                ? node.jobLocation[0]?.address?.addressLocality
-                : "") ??
-              "",
+            location: [node.jobLocation].flat().map((place) => {
+              const address = place?.address;
+              if (typeof address === "string") return address.trim();
+              const parts = [address?.addressLocality, address?.addressRegion]
+                .filter((value) => typeof value === "string" && value.trim()).map((value) => value.trim());
+              const country = address?.addressCountry?.name ?? address?.addressCountry;
+              return [...new Set(parts)].join(", ") || (typeof country === "string" ? country.trim() : "");
+            }).filter(Boolean).join(" · ") || (node.jobLocationType === "TELECOMMUTE" ? "Remote" : ""),
             employmentType: Array.isArray(node.employmentType)
               ? node.employmentType[0]
               : node.employmentType ?? "",
@@ -240,7 +242,8 @@ function scrapePage() {
     jobTitle,
     companyName,
     platform,
-    location: jsonLd.location || firstText(["[data-automation='job-detail-location']", ".location"]),
+    location: (jsonLd.location || firstText(["[data-automation='job-detail-location']", "[data-test-job-location]",
+      "[data-testid='job-location']", ".topcard__flavor--bullet", ".location"])).slice(0, 200),
     employmentType: jsonLd.employmentType || findEmploymentType(),
     salary: jsonLd.salary || findSalaryText(),
     jobUrl: canonical,
@@ -521,25 +524,65 @@ if (capturePlatform === "LinkedIn") {
   const success = /^(?:(?:lamaran(?:mu| kamu| anda)?|aplikasi(?:mu| kamu| anda)?)\s+(?:(?:telah|sudah|berhasil|sukses)\s+)*(?:dikirim|terkirim|diajukan)|berhasil melamar|(?:your )?application (?:has been |was )?(?:successfully )?(?:submitted|sent)|(?:you (?:have |successfully ))?successfully applied|thank(?:s| you) for applying)\b/i;
   let snapshot;
   let deadline = 0;
+  let captureSent = false;
+  let localSnapshot = false;
+
+  const flowMessage = (type, payload) => sendCaptureMessage({ type, payload });
+  const applicationsRoute = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/){0,2}user\/applications(?:\/|$)/i;
+  const jobRoute = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/){0,2}opportunities\/jobs\//i;
+
+  function isSupportedFlowRoute(payload) {
+    if (!payload?.jobUrl || (!jobRoute.test(location.pathname) && !applicationsRoute.test(location.pathname))) return false;
+    if (applicationsRoute.test(location.pathname)) return true;
+    const jobId = (url) => {
+      try { return new URL(url).pathname.match(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i)?.[0]?.toLowerCase(); }
+      catch { return undefined; }
+    };
+    const currentId = jobId(location.href);
+    return Boolean(currentId && currentId === jobId(payload.jobUrl));
+  }
+
+  function clearFlow() {
+    snapshot = undefined;
+    deadline = 0;
+    void flowMessage("APPLYTRACK_FLOW_WRITE", null);
+  }
+
+  function captureConfirmed() {
+    if (!snapshot || captureSent || Date.now() > deadline) return;
+    if (!isSupportedFlowRoute(snapshot)) {
+      clearFlow();
+      return;
+    }
+    captureSent = true;
+    const payload = { ...snapshot, appliedAt: new Date().toISOString() };
+    snapshot = undefined;
+    void sendCapture(payload, "glints-application-confirmed").finally(() => {
+      if (!snapshot) void flowMessage("APPLYTRACK_FLOW_WRITE", null);
+    });
+  }
 
   function inspectConfirmation(node) {
     for (let element = node instanceof Element ? node : node.parentElement, depth = 0;
       element && element !== document.body && depth < 4; element = element.parentElement, depth++) {
       if (!element.getClientRects().length || element.closest("[hidden], [aria-hidden='true']")) continue;
       const text = (element.innerText ?? "").trim().replace(/\s+/g, " ");
-      if (text.length <= 240 && success.test(text)) return true;
+      if (text.length <= 240 && success.test(text)) {
+        captureConfirmed();
+        return true;
+      }
     }
     return false;
   }
 
   const observer = new MutationObserver((mutations) => {
-    if (!snapshot || Date.now() > deadline) return;
-    if (!mutations.some(({ target, addedNodes, type }) =>
-      [...addedNodes].some(inspectConfirmation) || (type !== "childList" && inspectConfirmation(target)))) return;
-
-    const payload = snapshot;
-    snapshot = undefined;
-    void sendCapture({ ...payload, appliedAt: new Date().toISOString() }, "glints-application-confirmed");
+    if (!snapshot || Date.now() > deadline || captureSent) return;
+    for (const { target, addedNodes, type } of mutations) {
+      for (const node of addedNodes) {
+        if (inspectConfirmation(node)) return;
+      }
+      if (type !== "childList" && inspectConfirmation(target)) return;
+    }
   });
   observer.observe(document.body, {
     subtree: true, childList: true, characterData: true, attributes: true,
@@ -555,5 +598,35 @@ if (capturePlatform === "LinkedIn") {
     if (!job.jobTitle || !job.companyName) return;
     snapshot = job;
     deadline = Date.now() + FLOW_TIMEOUT_MS;
+    captureSent = false;
+    localSnapshot = true;
+    void flowMessage("APPLYTRACK_FLOW_WRITE", { ...job, expiresAt: deadline });
+    setTimeout(() => {
+      if (snapshot && Date.now() >= deadline) clearFlow();
+    }, FLOW_TIMEOUT_MS + 50);
   }, true);
+
+  if (jobRoute.test(location.pathname) || applicationsRoute.test(location.pathname)) {
+    void flowMessage("APPLYTRACK_FLOW_READ").then((result) => {
+      const pending = result?.payload;
+      if (!pending || localSnapshot) return;
+      if (!isSupportedFlowRoute(pending)) {
+        clearFlow();
+        return;
+      }
+      snapshot = pending;
+      deadline = pending.expiresAt;
+      captureSent = false;
+      if (Date.now() >= deadline) {
+        clearFlow();
+        return;
+      }
+      for (const node of document.querySelectorAll('[role="status"], [role="alert"], [aria-live], h1, h2, h3, h4, h5, h6')) {
+        if (inspectConfirmation(node)) break;
+      }
+      setTimeout(() => {
+        if (snapshot && Date.now() >= deadline) clearFlow();
+      }, Math.max(0, deadline - Date.now()) + 50);
+    });
+  }
 }

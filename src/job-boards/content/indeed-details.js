@@ -8,8 +8,10 @@
       const jobTypes = row.details?.jobTypeAndShiftSchedule?.jobTypes;
       const employmentType = Array.isArray(jobTypes) ? jobTypes.filter((type) => typeof type === "string").join(", ").slice(0, 100) : "";
       const salary = typeof row.job.compensation?.formattedText === "string" ? row.job.compensation.formattedText.slice(0, 100) : "";
-      if (employmentType || salary) window.postMessage({
-        type: "applytrack:indeed-details", jobKey: key, employmentType, salary,
+      const jobLocation = row.job.location?.formatted?.long ?? row.job.location?.city;
+      const locationLabel = typeof jobLocation === "string" ? jobLocation.trim().slice(0, 200) : "";
+      if (employmentType || salary || locationLabel) window.postMessage({
+        type: "applytrack:indeed-details", jobKey: key, employmentType, salary, location: locationLabel,
       }, location.origin);
     }
   }

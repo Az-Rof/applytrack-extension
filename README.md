@@ -23,6 +23,8 @@ Auto-capture pauses while the vault is locked. A LinkedIn **Clicked Apply** entr
 
 ## Backups and upgrades
 
+In **Local settings → Excel import and export**, use **Export Excel** to download your application list or create an import template. **Import Excel** accepts `.xlsx` files with **Job Title**, **Company**, and **Platform** columns. You can preview the number of new applications and duplicates before saving. Existing applications are preserved. Excel files contain readable application details. Use an encrypted backup to preserve the complete vault, including history, reminders, and settings.
+
 Export an encrypted backup from **Local settings** before moving to another Chrome profile or replacing an unpacked installation. Keep the backup passphrase separately. To move data from the earlier ApplyTrack web dashboard, import its `applytrack-legacy` JSON file from Local settings or during vault setup. That legacy file holds readable application data.
 
 Chrome assigns unpacked extensions an ID based on their installation path when an extension key is absent. To upgrade an existing unpacked installation and retain its vault, export a backup first, replace the package files at the existing load path, and reload the extension. If you load from a new folder and Chrome shows a new setup screen, restore the backup into the new installation.

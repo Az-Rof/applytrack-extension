@@ -9,6 +9,7 @@ export type ApplicationRecord = {
   companyName: string;
   platform: string;
   location: string;
+  companyLocation?: string;
   jobUrl: string;
   employmentType: string;
   salary: string;

@@ -3,12 +3,12 @@
   openBackup, protect, requirePassphrase, unprotect,
 } from "../vault/crypto.mjs";
 import { deleteVault, readVault, writeVault } from "../vault/storage.mjs";
-import { emptyData, lockDurations, mergeData, saveApplication, saveReminder, statuses, validateData, validateReport } from "../applications/model.mjs";
+import { emptyData, importExcelApplications, lockDurations, mergeData, saveApplication, saveReminder, statuses, validateData, validateReport } from "../applications/model.mjs";
 import { applyRule, rule, scanReminders, setRule } from "../reminders/reminder-rules.mjs";
 import { readJobPage } from "../job-boards/capture.mjs";
-import { loadIndeedPostingDetails } from "../job-boards/indeed-posting.mjs";
+import { loadIndeedCaptureDetails, loadIndeedPostingDetails } from "../job-boards/indeed-posting.mjs";
 import { enrichJobStreetRows } from "../job-boards/jobstreet-posting.mjs";
-import { acceptJobStreetRows, fetchBoardRows } from "../job-boards/board-readers.mjs";
+import { acceptJobStreetRows, fetchBoardRows, fetchKalibrrPostingLocation } from "../job-boards/board-readers.mjs";
 import { applyPlatformRows } from "../job-boards/platform-sync.mjs";
 import { boards, indeedMyJobs, linkedInStage, platformForUrl, postingId, reconcileScripts } from "../job-boards/platforms.mjs";
 
@@ -124,7 +124,10 @@ async function readIndeedDetails(key) {
 }
 
 function fillIndeedDetails(row, match) {
-  return match ? { ...row, employmentType: row.employmentType || match.employmentType, salary: row.salary || match.salary } : row;
+  return match ? {
+    ...row, employmentType: row.employmentType || match.employmentType, salary: row.salary || match.salary,
+    location: row.location || match.location,
+  } : row;
 }
 
 async function savePlatformRows(record, key, data, platform, rows, trigger) {
@@ -143,6 +146,45 @@ async function savePlatformRows(record, key, data, platform, rows, trigger) {
   return summary;
 }
 
+async function fillKalibrrCaptureLocation(sender, { jobId, applicationId, sessionId }) {
+  const location = await fetchKalibrrPostingLocation(sender.tab, new URL(sender.url).origin, jobId);
+  if (typeof location !== "string" || !location.trim()) return;
+  await serialize(async () => {
+    if ((await activeSession())?.id !== sessionId || !await hasAccess("Kalibrr")) return;
+    const record = await readVault();
+    const { key, data } = await openData(record);
+    if (data.settings.autoCapture?.Kalibrr !== true) return;
+    const item = data.applications.find(({ id }) => id === applicationId);
+    if (!item || item.location || postingId("Kalibrr", item.jobUrl) !== jobId) return;
+    item.location = location.trim().slice(0, 200);
+    item.updatedAt = new Date().toISOString();
+    await writeVault({
+      ...record, payload: await encryptVault(key, data), revision: record.revision + 1,
+    });
+    stateChanged("data");
+  });
+}
+
+async function fillIndeedCaptureMetadata({ jobId, applicationId, sessionId, needsSalary, needsType }) {
+  const fields = await loadIndeedCaptureDetails(jobId, { needsSalary, needsType });
+  if (!fields.salary && !fields.employmentType && !fields.location) return;
+  await serialize(async () => {
+    if ((await activeSession())?.id !== sessionId || !await hasAccess("Indeed")) return;
+    const record = await readVault();
+    const { key, data } = await openData(record);
+    if (data.settings.autoCapture?.Indeed !== true) return;
+    const item = data.applications.find(({ id }) => id === applicationId);
+    if (!item || item.platform !== "Indeed" || postingId("Indeed", item.jobUrl) !== jobId) return;
+    if (!((!item.salary && fields.salary) || (!item.employmentType && fields.employmentType) ||
+      (!item.location && fields.location))) return;
+    Object.assign(item, fillIndeedDetails(item, fields), { updatedAt: new Date().toISOString() });
+    await writeVault({
+      ...record, payload: await encryptVault(key, data), revision: record.revision + 1,
+    });
+    stateChanged("data");
+  });
+}
+
 function syncBoard(input) {
   if (boardSyncs.has(input.platform)) return boardSyncs.get(input.platform);
   const operation = runBoardSync(input).finally(() => boardSyncs.delete(input.platform));
@@ -158,9 +200,15 @@ async function runBoardSync({ tabId, platform, retryOnVisit }) {
   const tab = await chrome.tabs.get(tabId);
   if (platformForUrl(tab.url) !== platform) throw new Error("The active tab changed. Open the job board and try again.");
   const pendingKey = pendingSyncKey(platform);
+  const glintsKnownLocationIds = platform === "Glints" ? await serialize(async () => {
+    if ((await activeSession())?.id !== start.id) throw new Error("ApplyTrack locked during sync. Try again.");
+    const { data } = await openData(await readVault());
+    return data.applications.filter((application) => application.platform === "Glints" && application.location)
+      .map((application) => postingId("Glints", application.jobUrl)).filter(Boolean);
+  }) : undefined;
   let rows;
   try {
-    rows = await fetchBoardRows(tab, platform);
+    rows = await fetchBoardRows(tab, platform, glintsKnownLocationIds);
   } catch (error) {
     if (!retryOnVisit || !await hasAccess(platform)) throw error;
     const queued = await serialize(async () => {
@@ -195,11 +243,12 @@ async function runBoardSync({ tabId, platform, retryOnVisit }) {
         if (!id) return [];
         const saved = existing.get(id);
         const details = fillIndeedDetails(row, cached[id]);
-        return (saved?.employmentType || details.employmentType) && (saved?.salary || details.salary)
-          ? [] : [{ jobKey: id, jobUrl: row.jobUrl }];
+        const needsLocation = !(saved?.location || details.location);
+        return (saved?.employmentType || details.employmentType) && (saved?.salary || details.salary) && !needsLocation
+          ? [] : [{ jobKey: id, jobUrl: row.jobUrl, needsLocation }];
       });
     });
-    const details = await loadIndeedPostingDetails(pending);
+    const details = await loadIndeedPostingDetails(pending, tab.windowId);
     detailsUnavailable = new Set(pending.map(({ jobKey }) => jobKey)).size - details.size;
     rows = { ...rows, jobs: rows.jobs.map((row) => fillIndeedDetails(row, details.get(row?.jobKey?.toLowerCase()))) };
   }
@@ -238,15 +287,19 @@ async function platformMessage(message, sender, platform) {
   const { key, data } = await openData(record);
   if (message.type === "APPLYTRACK_INDEED_DETAILS") {
     if (typeof message.jobKey !== "string" || !/^[a-f0-9]{16}$/i.test(message.jobKey)) return { skipped: true };
-    const tidy = (value) => typeof value === "string" ? value.trim().slice(0, 100) : "";
+    const tidy = (value, max = 100) => typeof value === "string" ? value.trim().slice(0, max) : "";
     const employmentType = tidy(message.employmentType);
     const salary = tidy(message.salary);
-    if (!employmentType && !salary) return { skipped: true };
+    const location = tidy(message.location, 200);
+    if (!employmentType && !salary && !location) return { skipped: true };
     const details = await readIndeedDetails(key);
     const id = message.jobKey.toLowerCase();
     const previous = details[id];
     delete details[id];
-    details[id] = { employmentType: employmentType || previous?.employmentType, salary: salary || previous?.salary };
+    details[id] = {
+      employmentType: employmentType || previous?.employmentType, salary: salary || previous?.salary,
+      location: location || previous?.location,
+    };
     await chrome.storage.session.set({
       indeedDetails: await encryptVault(key, Object.fromEntries(Object.entries(details).slice(-100))),
     });
@@ -255,7 +308,7 @@ async function platformMessage(message, sender, platform) {
         ["EXTENSION", "IMPORT"].includes(item.source) &&
         (postingId("Indeed", item.jobUrl) || item.externalId) === id);
       const [item] = matches;
-      if (matches.length === 1 && ((!item.salary && salary) || (!item.employmentType && employmentType))) {
+      if (matches.length === 1 && ((!item.salary && salary) || (!item.employmentType && employmentType) || (!item.location && location))) {
         Object.assign(item, fillIndeedDetails(item, details[id]), { updatedAt: new Date().toISOString() });
         await writeVault({
           ...record, payload: await encryptVault(key, data), revision: record.revision + 1,
@@ -305,7 +358,28 @@ async function platformMessage(message, sender, platform) {
     rows = { jobs: [message.job] };
   }
   if (!rows) return { skipped: true };
-  return { ok: true, summary: await savePlatformRows(record, key, data, platform, rows, trigger) };
+  const summary = await savePlatformRows(record, key, data, platform, rows, trigger);
+  if (platform === "Indeed" && trigger === "capture" && !summary.skipped) {
+    const jobId = postingId("Indeed", rows.jobUrl);
+    const item = jobId && data.applications.find((application) =>
+      application.platform === "Indeed" && postingId("Indeed", application.jobUrl) === jobId);
+    if (item && (!item.salary || !item.employmentType)) {
+      return { ok: true, summary, indeedLookup: {
+        jobId, applicationId: item.id, sessionId: current.id, needsSalary: !item.salary, needsType: !item.employmentType,
+      } };
+    }
+  }
+  if (type === "APPLYTRACK_KALIBRR_SUBMITTED" && !summary.skipped && !message.job?.location) {
+    const jobId = String(message.job?.id ?? "");
+    if (/^\d{1,24}$/.test(jobId)) {
+      const application = data.applications.find((item) =>
+        item.platform === "Kalibrr" && postingId("Kalibrr", item.jobUrl) === jobId);
+      if (application && !application.location) {
+        return { ok: true, summary, locationLookup: { jobId, applicationId: application.id, sessionId: current.id } };
+      }
+    }
+  }
+  return { ok: true, summary };
 }
 
 async function handle({ action, input = {} }) {
@@ -457,6 +531,18 @@ async function handle({ action, input = {} }) {
       result = await createBackup(input.passphrase, data);
       data.settings.lastBackupAt = new Date().toISOString();
       break;
+    case "preview-excel-import":
+    case "import-excel": {
+      if (action === "import-excel" && input.revision !== record.revision) {
+        throw new Error("Your data changed. Preview the Excel import again.");
+      }
+      const { applications, added, duplicates } = importExcelApplications(data, input.rows);
+      if (action === "preview-excel-import") return { added, duplicates, revision: record.revision };
+      result = { added, duplicates };
+      if (!added) return result;
+      data.applications.push(...applications);
+      break;
+    }
     case "preview-import":
     case "import": {
       const incoming = await importData(input);
@@ -532,13 +618,17 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     return;
   }
   const accepted = message.type === "APPLYTRACK_CAPTURE" ||
-    (message.type.startsWith("APPLYTRACK_FLOW_") && (platform === "JobStreet" ||
+    (message.type.startsWith("APPLYTRACK_FLOW_") && (platform === "JobStreet" || platform === "Glints" ||
       /^https:\/\/smartapply\.indeed\.com\/beta\/indeedapply\//i.test(sender.url))) ||
     (message.type === "APPLYTRACK_KALIBRR_SUBMITTED" && platform === "Kalibrr") ||
     (message.type === "APPLYTRACK_LINKEDIN_CONFIRM_EXTERNAL" && linkedInStage(sender.url) === "clicked_apply") ||
     (message.type === "APPLYTRACK_INDEED_STATUS" && indeedMyJobs.test(sender.url)) ||
     (message.type === "APPLYTRACK_INDEED_DETAILS" && /^https:\/\/(?:id|www)\.indeed\.com\//.test(sender.url));
   if (!accepted) return;
-  serialize(() => platformMessage(message, sender, platform)).then(respond, failure);
+  serialize(() => platformMessage(message, sender, platform)).then(async ({ locationLookup, indeedLookup, ...reply }) => {
+    if (locationLookup) await fillKalibrrCaptureLocation(sender, locationLookup).catch(() => {});
+    if (indeedLookup) await fillIndeedCaptureMetadata(indeedLookup).catch(() => {});
+    return reply;
+  }).then(respond, failure);
   return true;
 });

@@ -11,6 +11,8 @@ export type GlintsRawPayloads = {
   details: unknown[];
   /** Bodies of GET /api/companies (names/locations). */
   companies: unknown[];
+  /** Data from GET /api/v2/job/{id}, which includes the posting location. */
+  jobLocations?: unknown[];
 };
 
 /** Combines paged applications, timelines, and company details. */
@@ -27,6 +29,7 @@ export function aggregateGlintsPayloads(payloads: GlintsRawPayloads): {
     const data = (detail as { data?: unknown })?.data;
     if (data) agg.takeApplications([data]);
   }
+  if (payloads.jobLocations?.length) agg.absorbJobLocations(payloads.jobLocations);
   return {
     candidates: agg.candidates,
     counts: {

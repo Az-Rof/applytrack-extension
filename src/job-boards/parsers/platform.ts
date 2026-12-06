@@ -33,6 +33,8 @@ export type PlatformApplicationCandidate = {
   jobTitle: string;
   companyName: string;
   location?: string;
+  /** Location associated with the company, kept separate from the posting location. */
+  companyLocation?: string;
   employmentType?: string;
   salary?: string;
   jobUrl: string;

@@ -1,11 +1,14 @@
 ﻿(() => {
   const postingId = () => location.pathname.match(/^\/(?:id\/)?job\/(\d+)\/?$/)?.[1];
-  const success = /^(?:(?:your )?application (?:has been |was )?(?:successfully )?(?:submitted|sent)|you(?: have|'ve) (?:successfully )?applied|successfully applied|thanks? (?:you )?for applying|lamaran(?: kamu| anda|mu)? (?:telah )?(?:berhasil )?(?:dikirim|terkirim)|berhasil melamar)[.!]?$/i;
+  const formId = () => location.pathname.match(/^\/(?:id\/)?job\/(\d+)\/apply\/?$/)?.[1];
+  const success = /^(?:(?:your )?application (?:has been |was )?(?:successfully )?(?:submitted|sent)|you(?: have|'ve) (?:successfully )?applied|successfully applied|thanks? (?:you )?for applying|lamaran(?: kamu| anda|mu)? (?:(?:telah|sudah) )?(?:berhasil )?(?:dikirim(?:kan)?|terkirim)|berhasil melamar)(?: (?:to|ke) .+)?[.!]?$/i;
   let pending;
   let details;
   let checking = false;
   const message = (type, details) => chrome.runtime.sendMessage({ type, ...details }).catch(() => undefined);
-  const loaded = message("APPLYTRACK_FLOW_READ").then(({ payload } = {}) => { pending ??= payload; });
+  const loaded = message("APPLYTRACK_FLOW_READ").then(({ payload } = {}) => {
+    if (payload?.expiresAt > Date.now()) pending ??= payload;
+  });
 
   function successVisible() {
     const elements = document.querySelectorAll("main h1, main h2, [role='alert'], [role='status'], [role='dialog'] h1, [role='dialog'] h2");
@@ -20,14 +23,20 @@
   }
 
   function markAttempt() {
-    if (postingId() && pending?.jobUrl.endsWith("/" + postingId())) arm({ ...pending, attempted: true });
+    const id = formId() || postingId();
+    if (!id) return;
+    const mark = () => {
+      if (pending?.jobUrl.endsWith("/" + id) && !pending.attempted) arm({ ...pending, attempted: true });
+    };
+    if (pending) mark();
+    else void loaded.then(mark);
   }
 
   document.addEventListener("click", (event) => {
     if (!event.isTrusted) return;
-    const control = event.target instanceof Element ? event.target.closest("a, button, [role='button']") : null;
-    const label = (control?.getAttribute("aria-label") || control?.innerText || "").trim();
-    if (/^(?:kirim(?: lamaran)?|submit(?: application)?|send application)$/i.test(label) && pending) {
+    const control = event.target instanceof Element ? event.target.closest("a, button, [role='button'], input[type='submit']") : null;
+    const label = (control?.getAttribute("aria-label") || control?.innerText || control?.value || "").trim();
+    if (/^(?:kirim(?: lamaran)?|ajukan lamaran|submit(?: application)?|send application)$/i.test(label) && (formId() || pending)) {
       markAttempt();
       return;
     }
@@ -38,8 +47,10 @@
     const snapshot = scrapePage();
     if (snapshot.jobTitle && snapshot.companyName) arm({
       ...snapshot, jobUrl: "https://id.jobstreet.com/id/job/" + id,
-      employmentType: details?.jobId === id && details.employmentType || snapshot.employmentType,
+      employmentType: (details?.jobId === id && details.employmentType) ||
+        firstText(["[data-automation='job-detail-work-type']"]) || snapshot.employmentType,
       salary: details?.jobId === id && details.salary || snapshot.salary,
+      location: details?.jobId === id && details.location || snapshot.location,
       attempted: false, expiresAt: Date.now() + 30 * 60_000,
     });
   }, true);
@@ -50,8 +61,8 @@
     if (checking) return;
     const url = confirmedId && "https://id.jobstreet.com/id/job/" + confirmedId;
     const current = pending?.expiresAt > Date.now() ? pending : undefined;
-    if (!confirmedId && (!current || !successVisible() ||
-      postingId() && (!current.attempted || !current.jobUrl.endsWith("/" + postingId())))) return;
+    const id = formId() || postingId();
+    if (!confirmedId && (!current?.attempted || !successVisible() || (id && !current.jobUrl.endsWith("/" + id)))) return;
     const snapshot = confirmedId && current?.jobUrl !== url ? { ...scrapePage(), jobUrl: url } : current;
     if (!snapshot?.jobTitle || !snapshot.companyName) return;
     checking = true;
@@ -63,7 +74,9 @@
     else if (!pending) void message("APPLYTRACK_FLOW_WRITE", { payload: null });
     checking = false;
   }
-  setInterval(() => void captureConfirmed(), 750);
+  const observer = new MutationObserver(() => { if (pending?.attempted) void captureConfirmed(); });
+  observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "hidden", "style"] });
+  void loaded.then(() => captureConfirmed());
 
   window.addEventListener("message", (event) => {
     if (event.source !== window || event.origin !== location.origin) return;
@@ -72,13 +85,16 @@
       details = payload;
       if (pending?.jobUrl.endsWith("/" + payload.jobId)) arm({
         ...pending, employmentType: payload.employmentType || pending.employmentType, salary: payload.salary || pending.salary,
+        location: payload.location || pending.location,
       });
       return;
     }
-    if (payload?.type === "applytrack:jobstreet-submitted" &&
-      (payload.jobId === location.pathname.match(/^\/(?:id\/)?job\/(\d+)\/apply\/?$/)?.[1] ||
-        pending?.jobUrl === "https://id.jobstreet.com/id/job/" + payload.jobId)) {
-      void captureConfirmed(payload.jobId);
+    if (payload?.type === "applytrack:jobstreet-submitted" && /^\d{1,24}$/.test(payload.jobId ?? "")) {
+      void loaded.then(() => {
+        if (payload.jobId === formId() || pending?.jobUrl === "https://id.jobstreet.com/id/job/" + payload.jobId) {
+          return captureConfirmed(payload.jobId);
+        }
+      });
       return;
     }
     if (payload?.type !== "applytrack:jobstreet-applied-jobs" ||
