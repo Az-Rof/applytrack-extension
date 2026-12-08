@@ -61,16 +61,17 @@
     }
   }
 
-  function isJobRequest(raw) {
+  function isJobRequest(raw, jobId) {
     try {
       const url = new URL(raw, location.href);
-      return url.origin === origin && url.pathname === "/graphql" &&
-        /^\/(?:id\/)?job\/\d+(?:\/apply)?\/?$/.test(location.pathname);
+      return Boolean(jobId) && url.origin === origin && url.pathname === "/graphql";
     } catch { return false; }
   }
 
   function currentJobId() {
-    return location.pathname.match(/^\/(?:id\/)?job\/(\d+)(?:\/apply)?\/?$/)?.[1];
+    const direct = location.pathname.match(/^\/(?:id\/)?job\/(\d+)(?:\/apply(?:\/.*)?)?\/?$/)?.[1];
+    const selected = new URLSearchParams(location.search).get("jobId");
+    return direct || (/^\d{1,24}$/.test(selected ?? "") ? selected : undefined);
   }
 
   const originalFetch = window.fetch;
@@ -80,7 +81,7 @@
     const url = input instanceof Request ? input.url : input;
     const list = isAppliedJobsRequest(url);
     const jobId = currentJobId();
-    if (list || isJobRequest(url)) {
+    if (list || isJobRequest(url, jobId)) {
       void result.then((response) => {
         if (response.ok) return response.clone().json().then((json) => list ? publish(json) : publishJobDetails(json, jobId));
       }).catch(() => {});
@@ -93,7 +94,7 @@
     const result = originalOpen.apply(this, args);
     const list = isAppliedJobsRequest(args[1]);
     const jobId = currentJobId();
-    if (list || isJobRequest(args[1])) {
+    if (list || isJobRequest(args[1], jobId)) {
       this.addEventListener("load", () => {
         if (this.status !== 200) return;
         try {

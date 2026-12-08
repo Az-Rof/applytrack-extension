@@ -1,3 +1,5 @@
+import { aggregateGlintsPayloads } from "./platform-sync.mjs";
+
 const GLINTS_ORIGIN = "https://glints.com";
 
 const PAGE_SIZE = 20;
@@ -58,6 +60,84 @@ async function glintsGetJson(path, signal) {
     throw new Error(`Glints API returned HTTP ${res.status}`);
   }
   return res.json();
+}
+
+export async function findRecentGlintsApplication(title, company, observedAt) {
+  const clean = (value) => typeof value === "string" ? value.trim().replace(/\s+/g, " ").toLowerCase() : "";
+  const expectedTitle = clean(title);
+  const expectedCompany = clean(company);
+  const observed = Date.parse(observedAt);
+  if (!expectedTitle || !expectedCompany || !Number.isFinite(observed)) return undefined;
+  const json = await glintsGetJson(
+    "/api/me/applications?limit=20&offset=0&include=Job&order=createdAt%20DESC",
+    AbortSignal.timeout(5_000),
+  );
+  const rows = Array.isArray(json?.data) ? json.data.slice(0, 20) : [];
+  const margin = 10 * 60_000;
+  const shortlist = rows.filter((row) => {
+    const job = row?.job ?? row?.links?.job;
+    return clean(job?.title) === expectedTitle &&
+      Math.abs(Date.parse(row?.createdAt) - observed) <= margin &&
+      typeof row?.id === "string" && UUID_RE.test(row.id);
+  });
+  if (!shortlist.length || shortlist.length > 3) return undefined;
+  const details = (await Promise.all(shortlist.map((row) =>
+    glintsGetJson(`/api/me/applications/${row.id}?includeApplicationStatusTracking=true&include=${detailInclude()}`, AbortSignal.timeout(5_000))
+      .catch(() => undefined)))).filter(Boolean);
+  const companyIds = [...new Set(details.map((entry) => {
+    const job = entry?.data?.job ?? entry?.data?.links?.job;
+    const inlineCompany = job?.company ?? job?.links?.company;
+    return job?.CompanyId ?? inlineCompany?.id;
+  }).filter((id) => typeof id === "string" && UUID_RE.test(id)))];
+  const companies = [];
+  if (companyIds.length) {
+    const attributes = encodeURIComponent(JSON.stringify(["id", "name", "brandName", "logo", "LocationId"]));
+    const where = encodeURIComponent(JSON.stringify({ id: { $in: companyIds } }));
+    companies.push(await glintsGetJson(
+      `/api/companies?includeHierarchicalLocation=true&attributes=${attributes}&where=${where}`, AbortSignal.timeout(5_000),
+    ).catch(() => undefined));
+  }
+  const matches = aggregateGlintsPayloads({ list: shortlist, details, companies }).candidates.filter((row) =>
+    clean(row.jobTitle) === expectedTitle && clean(row.companyName) === expectedCompany &&
+    Math.abs(Date.parse(row.appliedAt) - observed) <= margin);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+export async function findGlintsSubmittedApplication(jobId, applicationId, appliedAt) {
+  if (!UUID_RE.test(jobId ?? "") || !UUID_RE.test(applicationId ?? "") ||
+    typeof appliedAt !== "string" || !Number.isFinite(Date.parse(appliedAt))) return undefined;
+  const submittedAt = Date.parse(appliedAt);
+  let detail;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    detail = await glintsGetJson(
+      `/api/me/applications/${applicationId}?includeApplicationStatusTracking=true&include=${detailInclude()}`,
+      AbortSignal.timeout(5_000),
+    ).catch(() => undefined);
+    const row = detail?.data;
+    const job = row?.job ?? row?.links?.job;
+    const createdAt = Date.parse(row?.createdAt);
+    if (row?.id === applicationId && job?.id === jobId &&
+      Number.isFinite(createdAt) && Math.abs(createdAt - submittedAt) <= 5 * 60_000) break;
+    detail = undefined;
+    if (attempt < 2) await sleep(250 * (attempt + 1));
+  }
+  const row = detail?.data;
+  const job = row?.job ?? row?.links?.job;
+  if (row?.id !== applicationId || job?.id !== jobId ||
+    Math.abs(Date.parse(row.createdAt) - submittedAt) > 5 * 60_000) return undefined;
+  const inlineCompany = job.company ?? job.links?.company;
+  const companyId = job.CompanyId ?? inlineCompany?.id;
+  const companies = [];
+  if (typeof companyId === "string" && UUID_RE.test(companyId)) {
+    const attributes = encodeURIComponent(JSON.stringify(["id", "name", "brandName", "logo", "LocationId"]));
+    const where = encodeURIComponent(JSON.stringify({ id: { $in: [companyId] } }));
+    companies.push(await glintsGetJson(
+      `/api/companies?includeHierarchicalLocation=true&attributes=${attributes}&where=${where}`,
+      AbortSignal.timeout(5_000),
+    ).catch(() => undefined));
+  }
+  const [candidate] = aggregateGlintsPayloads({ list: [], details: [detail], companies }).candidates;
+  return candidate?.companyName !== "Unknown Company" ? candidate : undefined;
 }
 
 function hasReadableGlintsLocation(job) {

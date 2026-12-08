@@ -1,6 +1,6 @@
 ﻿import type { ApplicationStatus } from "./status";
 
-export type ApplicationSortField = "appliedAt" | "jobTitle" | "companyName" | "platform" | "status" | "lastStatusChangeAt";
+export type ApplicationSortField = "appliedAt" | "jobTitle" | "companyName" | "platform" | "status" | "lastStatusChangeAt" | "progress";
 export type SortDirection = "asc" | "desc";
 
 export type ApplicationRecord = {

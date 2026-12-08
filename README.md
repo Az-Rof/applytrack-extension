@@ -1,15 +1,29 @@
 ﻿# ApplyTrack Local
 
-ApplyTrack is a Chrome extension for tracking job applications. The popup captures jobs and syncs supported job boards. The dashboard shows applications, status history, analytics, reminders, and rule-based Insights. The extension uses the browser's signed-in job board sessions and stores application data in an encrypted IndexedDB vault.
+ApplyTrack Local is a standalone Chrome extension for tracking job applications. Capture listings, sync application history from supported job boards, and track progress, reminders, and insights in the dashboard. ApplyTrack uses your existing job board sessions in Chrome and stores application data in an encrypted IndexedDB vault in your browser profile.
 
-## Install from source
+## Install the extension
+
+### From a prebuilt ZIP
+
+1. Extract `applytrack-local-<version>.zip` to a folder you can keep.
+2. In Chrome 120 or later, open `chrome://extensions` and enable **Developer mode**.
+3. Click **Load unpacked** and select the extracted folder that contains `manifest.json`.
+4. Open ApplyTrack, create a local password of at least 8 characters, and save the recovery code somewhere you can access outside Chrome.
+
+The prebuilt extension runs entirely in Chrome. Node.js is only needed to build from source.
+
+### From source
 
 1. Install Node.js 22.18 or later and run `npm ci`.
 2. Run `npm run build`.
-3. Open `chrome://extensions` in Chrome 120 or later, enable **Developer mode**, select **Load unpacked**, and choose the **dist** folder.
-4. Open ApplyTrack and set up a local password. Save the recovery code somewhere you can access outside Chrome.
+3. Follow the same Chrome setup steps, selecting the generated `dist/` folder in **Load unpacked**.
 
-Use **Local settings → Job boards** to grant access and enable auto-capture per site, then refresh the job board tab. To import history, unlock ApplyTrack and click **Sync** in the popup from a supported tab.
+## Capture and sync
+
+- **Capture this job** opens Chrome's side panel alongside the job listing. ApplyTrack fills the details it can read from the page. Review or edit the fields, then save the job as **Saved** or **Applied**.
+- **Auto-capture** records supported apply flows while ApplyTrack is unlocked. In **Local settings → Job boards**, grant access and enable it for each site, then refresh the job board tab.
+- **Sync** imports application history. Open a supported job board while signed in, unlock ApplyTrack, and click **Sync** in the popup.
 
 | Job board | Where to sync |
 | --- | --- |
@@ -19,7 +33,13 @@ Use **Local settings → Job boards** to grant access and enable auto-capture pe
 | Indeed | Any signed-in Indeed tab for Applied. Open My Jobs **Interviews** or **Archived** to sync that list. |
 | Kalibrr | Any signed-in candidate tab on Kalibrr |
 
-Auto-capture pauses while the vault is locked. A LinkedIn **Clicked Apply** entry records an external click until you confirm that the application was sent.
+Glints auto-capture supports native applications started from **For You** and **Explore**. If a submitted application is missing from the dashboard, use **Sync Glints** to import it from history. For LinkedIn external applications, **Clicked Apply** records the initial click. Confirm the application in LinkedIn Job Tracker to record it as applied.
+
+## Find and review applications
+
+- Search by job title, company name, or the location of the job. A separate company location can be viewed in the application details.
+- Filter by platform, status, or date range. Use the **Progress** header to sort by percentage in either direction.
+- Click **Expand**, then **Columns** beside **Exit** to show **Employment type**, **Salary**, **Company location**, or **Added via**.
 
 ## Backups and upgrades
 

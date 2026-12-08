@@ -52,8 +52,8 @@ export function ApplicationFilters() {
         >
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
           <input
-            className="input pl-9 pr-8"
-            placeholder="Search job title or company…"
+            className="input !pl-10 !pr-8"
+            placeholder="Search job title, company, or location…"
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />

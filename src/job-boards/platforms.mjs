@@ -55,7 +55,10 @@ const script = (name, matches, files, world = "ISOLATED", runAt = "document_star
   id: "applytrack-" + name, matches, js: files, world, runAt,
 });
 const scripts = {
-  Glints: [script("glints", boards.Glints, ["adapters/content.js"], "ISOLATED", "document_idle")],
+  Glints: [
+    script("glints", boards.Glints, ["adapters/content.js"], "ISOLATED", "document_idle"),
+    script("glints-page", boards.Glints, ["adapters/glints-page.js"], "MAIN"),
+  ],
   JobStreet: [
     script("jobstreet", boards.JobStreet, ["adapters/content.js", "adapters/jobstreet.js"]),
     script("jobstreet-page", boards.JobStreet, ["adapters/jobstreet-page.js"], "MAIN"),

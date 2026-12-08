@@ -1,14 +1,15 @@
 ﻿import {
   createBackup, decryptVault, encryptVault, newDataKey, normalizeCode,
-  openBackup, protect, requirePassphrase, unprotect,
+  openBackup, protect, requireVaultPassword, unprotect,
 } from "../vault/crypto.mjs";
 import { deleteVault, readVault, writeVault } from "../vault/storage.mjs";
 import { emptyData, importExcelApplications, lockDurations, mergeData, saveApplication, saveReminder, statuses, validateData, validateReport } from "../applications/model.mjs";
 import { applyRule, rule, scanReminders, setRule } from "../reminders/reminder-rules.mjs";
 import { readJobPage } from "../job-boards/capture.mjs";
 import { loadIndeedCaptureDetails, loadIndeedPostingDetails } from "../job-boards/indeed-posting.mjs";
-import { enrichJobStreetRows } from "../job-boards/jobstreet-posting.mjs";
+import { enrichJobStreetRows, jobStreetSalaryLabel, loadJobStreetPostingDetails } from "../job-boards/jobstreet-posting.mjs";
 import { acceptJobStreetRows, fetchBoardRows, fetchKalibrrPostingLocation } from "../job-boards/board-readers.mjs";
+import { findRecentGlintsApplication, findGlintsSubmittedApplication } from "../job-boards/readers.mjs";
 import { applyPlatformRows } from "../job-boards/platform-sync.mjs";
 import { boards, indeedMyJobs, linkedInStage, platformForUrl, postingId, reconcileScripts } from "../job-boards/platforms.mjs";
 
@@ -17,7 +18,7 @@ const LOCK_ALARM = "vault-lock";
 const REMINDER_ALARM = "check-reminders";
 const PASSWORD = "applytrack-password-v1";
 const RECOVERY = "applytrack-recovery-v1";
-const trustedPages = ["dashboard.html", "popup.html", "vault.html"];
+const trustedPages = ["dashboard.html", "popup.html", "vault.html", "capture-panel.html"];
 const boardSyncs = new Map();
 const pendingSyncKey = (platform) => "pending-sync:" + platform;
 let operations = Promise.resolve();
@@ -66,7 +67,13 @@ async function session() {
 async function openData(record) {
   const key = record && await session();
   if (!key) throw new Error("Unlock ApplyTrack to continue.");
-  return { key, data: await decryptVault(key, record.payload) };
+  const data = await decryptVault(key, record.payload);
+  for (const application of data.applications) {
+    if (application.platform === "Glints" && /^contractor$/i.test(application.employmentType ?? "")) {
+      application.employmentType = "Contract";
+    }
+  }
+  return { key, data };
 }
 
 async function unlockKey(secret, envelope, purpose) {
@@ -103,15 +110,114 @@ function refreshReminders() {
   void serialize(checkReminders).catch(() => {});
 }
 
-async function capture() {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab?.id) throw new Error("Open a job page and try again.");
+async function capture(tabId) {
+  let injection;
   try {
-    const [injection] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readJobPage });
-    return injection.result;
+    [injection] = await chrome.scripting.executeScript({ target: { tabId }, func: readJobPage });
   } catch {
     throw new Error("Chrome blocked access to this tab. Use manual entry or open the job page directly.");
   }
+  const draft = injection?.result;
+  if (draft?.platform !== "Glints" || !draft.jobTitle || !draft.companyName ||
+    (draft.jobUrl && draft.location && draft.employmentType)) return draft;
+  const jobId = postingId("Glints", draft.jobUrl);
+  try {
+    const [details] = await chrome.scripting.executeScript({
+      target: { tabId, documentIds: [injection.documentId] },
+      func: readGlintsCaptureDetails, args: [jobId, draft.jobTitle, draft.companyName],
+    });
+    return { ...draft, ...details?.result };
+  } catch {
+    return draft;
+  }
+}
+
+async function loadGlintsSubmissionDetails(sender, message) {
+  const id = message.jobId;
+  const url = new URL(sender.url);
+  if (platformForUrl(sender.url) !== "Glints" ||
+    !/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/){0,2}(?:opportunities\/)?jobs\/recommended(?:\/|$)/i.test(url.pathname) ||
+    typeof id !== "string" || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id) ||
+    typeof message.applicationId !== "string" || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(message.applicationId) ||
+    typeof message.appliedAt !== "string" || !Number.isFinite(Date.parse(message.appliedAt))) return {};
+  try {
+    const current = await activeSession();
+    if (!await hasAccess("Glints") || !current) return {};
+    const record = await readVault();
+    if (!record) return {};
+    const { data } = await openData(record);
+    if (data.settings.autoCapture?.Glints !== true) return {};
+    const details = await findGlintsSubmittedApplication(
+      id.toLowerCase(), message.applicationId.toLowerCase(), new Date(message.appliedAt).toISOString(),
+    );
+    if (postingId("Glints", details?.jobUrl) === id.toLowerCase() &&
+      details?.platform === "Glints" && details.jobTitle && details.companyName) return { details, sessionId: current.id };
+    const target = { tabId: sender.tab.id, ...(sender.documentId ? { documentIds: [sender.documentId] } : {}) };
+    const [entry] = await chrome.scripting.executeScript({
+      target, func: readGlintsCaptureDetails, args: [id.toLowerCase(), "", "", new Date(message.appliedAt).toISOString(), true],
+    });
+    const fallback = entry?.result;
+    return postingId("Glints", fallback?.jobUrl) === id.toLowerCase() && fallback?.platform === "Glints" &&
+      fallback.jobTitle && fallback.companyName ? { details: fallback, sessionId: current.id } : {};
+  } catch {
+    return {};
+  }
+}
+
+async function readGlintsCaptureDetails(jobId, title, company, appliedAt, requireApplied = false) {
+  if (location.origin !== "https://glints.com") return {};
+  const normalize = (value) => typeof value === "string" ? value.trim().replace(/\s+/g, " ").toLowerCase() : "";
+  const recent = performance.getEntriesByType("resource").flatMap(({ name }) => {
+    const url = new URL(name);
+    const id = url.pathname.match(/^\/api\/v2\/job\/([\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/i)?.[1];
+    return url.origin === location.origin && id ? [id.toLowerCase()] : [];
+  });
+  const candidates = jobId ? [jobId] : [...new Set(recent.reverse())].slice(0, 6);
+  const signal = AbortSignal.timeout(3000);
+  const matches = (await Promise.all(candidates.map(async (id) => {
+    try {
+      let data;
+      for (let attempt = 0; attempt < (requireApplied ? 3 : 1); attempt++) {
+        const reply = await fetch("/api/v2/job/" + id, {
+          credentials: "same-origin", redirect: "error", cache: "no-store", signal,
+        });
+        if (!reply.ok) return;
+        ({ data } = await reply.json());
+        if (data?.isApplied !== false || attempt === 2) break;
+        await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+      }
+      const companies = [data?.company?.displayName, data?.company?.name, data?.company?.brandName];
+      if (data?.id?.toLowerCase() !== id || (requireApplied && data.isApplied !== true) ||
+        (title && normalize(data.title) !== normalize(title)) || (company && !companies.some((name) => normalize(name) === normalize(company)))) return;
+      return data;
+    } catch {
+      // The panel still shows fields read from the page.
+    }
+  }))).filter(Boolean);
+  if (matches.length !== 1) return {};
+  const job = matches[0];
+  const places = [job.location, ...(Array.isArray(job.location?.parents) ? job.location.parents : [])];
+  const place = (level) => places.find((entry) => entry?.level === level);
+  const label = (entry) => entry?.name || entry?.formattedName || entry?.defaultName;
+  const locationLabel = [...new Set([label(place(3)), label(place(2))].filter(Boolean))].join(", ") || label(job.location);
+    const types = { FULL_TIME: "Full-time", PART_TIME: "Part-time", CONTRACT: "Contract", CONTRACTOR: "Contract", INTERNSHIP: "Internship", PROJECT_BASED: "Freelance" };
+  const companyName = [job.company?.displayName, job.company?.name, job.company?.brandName]
+    .find((name) => typeof name === "string" && name.trim())?.trim().slice(0, 200);
+  const salaryRow = Array.isArray(job.salaries) ? job.salaries.find((entry) =>
+    /^[A-Z]{3}$/.test(entry?.CurrencyCode ?? "") && [entry.minAmount, entry.maxAmount].some((value) => Number.isFinite(value) && value > 0)) : undefined;
+  const salaryValues = salaryRow ? [salaryRow.minAmount, salaryRow.maxAmount]
+    .filter((value) => Number.isFinite(value) && value > 0) : [];
+  const salary = job.shouldShowSalary === true && salaryRow ? [salaryRow.CurrencyCode,
+    [...new Set(salaryValues)].sort((a, b) => a - b).join(" – ")].filter(Boolean).join(" ") : undefined;
+  return {
+    jobTitle: typeof job.title === "string" ? job.title.trim().slice(0, 200) : "",
+    ...(companyName ? { companyName } : {}), platform: "Glints",
+    ...(appliedAt ? { appliedAt } : {}),
+    ...(typeof locationLabel === "string" && locationLabel ? { location: locationLabel.slice(0, 200) } : {}),
+    ...(Object.hasOwn(types, job.type) ? { employmentType: types[job.type] } : {}),
+    ...(job.shouldShowSalary === false ? { salary: "" } : salary ? { salary } : {}),
+    jobUrl: "https://glints.com/id/jobs/" + job.id.toLowerCase(),
+  };
 }
 
 async function hasAccess(platform) {
@@ -123,7 +229,7 @@ async function readIndeedDetails(key) {
   return cached ? decryptVault(key, cached) : {};
 }
 
-function fillIndeedDetails(row, match) {
+function fillMissingJobDetails(row, match) {
   return match ? {
     ...row, employmentType: row.employmentType || match.employmentType, salary: row.salary || match.salary,
     location: row.location || match.location,
@@ -133,8 +239,10 @@ function fillIndeedDetails(row, match) {
 async function savePlatformRows(record, key, data, platform, rows, trigger) {
   if (platform === "Indeed") {
     const details = await readIndeedDetails(key);
-    rows = trigger === "capture" ? fillIndeedDetails(rows, details[postingId("Indeed", rows?.jobUrl)])
-      : { ...rows, jobs: rows.jobs.map((row) => fillIndeedDetails(row, details[typeof row?.jobKey === "string" ? row.jobKey.toLowerCase() : ""])) };
+    rows = trigger === "capture" ? fillMissingJobDetails(rows, details[postingId("Indeed", rows?.jobUrl)])
+      : { ...rows, jobs: rows.jobs.map((row) => fillMissingJobDetails(row, details[typeof row?.jobKey === "string" ? row.jobKey.toLowerCase() : ""])) };
+  } else if (platform === "JobStreet" && trigger === "capture") {
+    rows = { ...rows, salary: jobStreetSalaryLabel(rows.salary) };
   }
   const summary = applyPlatformRows(data, platform, rows, trigger);
   if (summary.created || summary.updated) {
@@ -165,19 +273,20 @@ async function fillKalibrrCaptureLocation(sender, { jobId, applicationId, sessio
   });
 }
 
-async function fillIndeedCaptureMetadata({ jobId, applicationId, sessionId, needsSalary, needsType }) {
-  const fields = await loadIndeedCaptureDetails(jobId, { needsSalary, needsType });
+async function fillCaptureMetadata({ platform, jobId, applicationId, sessionId, needsSalary, needsType }) {
+  const fields = platform === "JobStreet" ? await loadJobStreetPostingDetails(jobId)
+    : await loadIndeedCaptureDetails(jobId, { needsSalary, needsType });
   if (!fields.salary && !fields.employmentType && !fields.location) return;
   await serialize(async () => {
-    if ((await activeSession())?.id !== sessionId || !await hasAccess("Indeed")) return;
+    if ((await activeSession())?.id !== sessionId || !await hasAccess(platform)) return;
     const record = await readVault();
     const { key, data } = await openData(record);
-    if (data.settings.autoCapture?.Indeed !== true) return;
+    if (data.settings.autoCapture?.[platform] !== true) return;
     const item = data.applications.find(({ id }) => id === applicationId);
-    if (!item || item.platform !== "Indeed" || postingId("Indeed", item.jobUrl) !== jobId) return;
+    if (!item || item.platform !== platform || postingId(platform, item.jobUrl) !== jobId) return;
     if (!((!item.salary && fields.salary) || (!item.employmentType && fields.employmentType) ||
       (!item.location && fields.location))) return;
-    Object.assign(item, fillIndeedDetails(item, fields), { updatedAt: new Date().toISOString() });
+    Object.assign(item, fillMissingJobDetails(item, fields), { updatedAt: new Date().toISOString() });
     await writeVault({
       ...record, payload: await encryptVault(key, data), revision: record.revision + 1,
     });
@@ -242,7 +351,7 @@ async function runBoardSync({ tabId, platform, retryOnVisit }) {
         const id = row?.jobKey?.toLowerCase();
         if (!id) return [];
         const saved = existing.get(id);
-        const details = fillIndeedDetails(row, cached[id]);
+        const details = fillMissingJobDetails(row, cached[id]);
         const needsLocation = !(saved?.location || details.location);
         return (saved?.employmentType || details.employmentType) && (saved?.salary || details.salary) && !needsLocation
           ? [] : [{ jobKey: id, jobUrl: row.jobUrl, needsLocation }];
@@ -250,7 +359,7 @@ async function runBoardSync({ tabId, platform, retryOnVisit }) {
     });
     const details = await loadIndeedPostingDetails(pending, tab.windowId);
     detailsUnavailable = new Set(pending.map(({ jobKey }) => jobKey)).size - details.size;
-    rows = { ...rows, jobs: rows.jobs.map((row) => fillIndeedDetails(row, details.get(row?.jobKey?.toLowerCase()))) };
+    rows = { ...rows, jobs: rows.jobs.map((row) => fillMissingJobDetails(row, details.get(row?.jobKey?.toLowerCase()))) };
   }
   return serialize(async () => {
     const current = await activeSession();
@@ -309,7 +418,7 @@ async function platformMessage(message, sender, platform) {
         (postingId("Indeed", item.jobUrl) || item.externalId) === id);
       const [item] = matches;
       if (matches.length === 1 && ((!item.salary && salary) || (!item.employmentType && employmentType) || (!item.location && location))) {
-        Object.assign(item, fillIndeedDetails(item, details[id]), { updatedAt: new Date().toISOString() });
+        Object.assign(item, fillMissingJobDetails(item, details[id]), { updatedAt: new Date().toISOString() });
         await writeVault({
           ...record, payload: await encryptVault(key, data), revision: record.revision + 1,
         });
@@ -320,14 +429,51 @@ async function platformMessage(message, sender, platform) {
   }
   if (data.settings.autoCapture?.[platform] !== true) return { skipped: true };
   const { type } = message;
+  if (type === "APPLYTRACK_GLINTS_SUBMITTED") {
+    const details = message.details;
+    if (platform !== "Glints" || message.captureSessionId !== current.id || postingId("Glints", details?.jobUrl) !== message.jobId ||
+      details?.platform !== "Glints" || !details.jobTitle || !details.companyName) return { skipped: true };
+    const summary = await savePlatformRows(record, key, data, platform, details, "capture");
+    return { ok: true, summary };
+  }
+  if (type === "APPLYTRACK_GLINTS_MODAL_CONFIRM") {
+    const details = message.details;
+    if (platform !== "Glints" || message.captureSessionId !== current.id ||
+      !postingId("Glints", details?.jobUrl) || details?.platform !== "Glints" ||
+      !details.jobTitle || !details.companyName) return { skipped: true };
+    const summary = await savePlatformRows(record, key, data, platform, details, "capture");
+    return { ok: true, summary };
+  }
   if (type === "APPLYTRACK_FLOW_WRITE" || type === "APPLYTRACK_FLOW_READ") {
     const flowKey = "apply-flow:" + sender.tab.id;
     if (type === "APPLYTRACK_FLOW_READ") {
       const entry = (await chrome.storage.session.get(flowKey))[flowKey];
-      if (entry?.sessionId !== current.id || entry.platform !== platform || entry.expiresAt <= Date.now()) {
-        return { skipped: true };
+      const usable = (candidate) => candidate?.sessionId === current.id &&
+        candidate.platform === platform && candidate.expiresAt > Date.now();
+      const pathname = new URL(sender.url).pathname;
+      const formJob = platform === "JobStreet" ? pathname.match(/^\/(?:id\/)?job\/(\d{1,24})\/apply(?:\/|$)/)?.[1]
+        : platform === "Glints" && /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/){0,2}(?:opportunities\/)?jobs\//i.test(pathname)
+          ? postingId(platform, sender.url) : undefined;
+      if (usable(entry)) {
+        const payload = await decryptVault(key, entry.payload);
+        if (!formJob || postingId(platform, payload.jobUrl) === formJob) return { ok: true, payload };
       }
-      return { ok: true, payload: await decryptVault(key, entry.payload) };
+      if (!formJob) return { skipped: true };
+      const openerId = sender.tab.openerTabId;
+      const openerKey = Number.isInteger(openerId) ? "apply-flow:" + openerId : undefined;
+      const entries = await chrome.storage.session.get(openerKey ?? null);
+      const matches = [];
+      for (const [source, candidate] of Object.entries(entries)) {
+        if (source === flowKey || !source.startsWith("apply-flow:") || !usable(candidate) || !candidate.handoff) continue;
+        const payload = await decryptVault(key, candidate.payload);
+        if (postingId(platform, payload.jobUrl) === formJob) matches.push({ source, candidate, payload });
+        if (matches.length > 1) return { skipped: true };
+      }
+      if (!matches.length) return { skipped: true };
+      const [{ source, candidate, payload }] = matches;
+      await chrome.storage.session.set({ [flowKey]: { ...candidate, handoff: false } });
+      await chrome.storage.session.remove(source);
+      return { ok: true, payload };
     }
     if (!message.payload) {
       await chrome.storage.session.remove(flowKey);
@@ -339,7 +485,9 @@ async function platformMessage(message, sender, platform) {
       JSON.stringify(payload).length > 5000) return { skipped: true };
     await chrome.storage.session.set({
       [flowKey]: {
-        sessionId: current.id, platform, expiresAt: payload.expiresAt, payload: await encryptVault(key, payload),
+        sessionId: current.id, platform, expiresAt: payload.expiresAt,
+        ...((platform === "JobStreet" || platform === "Glints") && payload.handoff === true && !payload.attempted ? { handoff: true } : {}),
+        payload: await encryptVault(key, payload),
       },
     });
     return { ok: true };
@@ -359,13 +507,13 @@ async function platformMessage(message, sender, platform) {
   }
   if (!rows) return { skipped: true };
   const summary = await savePlatformRows(record, key, data, platform, rows, trigger);
-  if (platform === "Indeed" && trigger === "capture" && !summary.skipped) {
-    const jobId = postingId("Indeed", rows.jobUrl);
+  if ((platform === "Indeed" || platform === "JobStreet") && trigger === "capture" && !summary.skipped) {
+    const jobId = postingId(platform, rows.jobUrl);
     const item = jobId && data.applications.find((application) =>
-      application.platform === "Indeed" && postingId("Indeed", application.jobUrl) === jobId);
-    if (item && (!item.salary || !item.employmentType)) {
-      return { ok: true, summary, indeedLookup: {
-        jobId, applicationId: item.id, sessionId: current.id, needsSalary: !item.salary, needsType: !item.employmentType,
+      application.platform === platform && postingId(platform, application.jobUrl) === jobId);
+    if (item && (!item.salary || !item.employmentType || (platform === "JobStreet" && !item.location))) {
+      return { ok: true, summary, metadataLookup: {
+        platform, jobId, applicationId: item.id, sessionId: current.id, needsSalary: !item.salary, needsType: !item.employmentType,
       } };
     }
   }
@@ -382,21 +530,33 @@ async function platformMessage(message, sender, platform) {
   return { ok: true, summary };
 }
 
-async function handle({ action, input = {} }) {
+async function handle({ action, input = {} }, sender) {
   const record = await readVault();
   if (action === "status") return { configured: Boolean(record), unlocked: Boolean(record && await session()) };
   if (action === "lock") return lock();
-  if (action === "capture") {
+  if (action === "capture-panel-read") {
+    const page = new URL(sender.url);
+    if (page.pathname !== "/capture-panel.html") throw new Error("Open the capture panel first.");
+    const id = page.searchParams.get("tabId");
+    const tabId = /^\d+$/.test(id ?? "") ? Number(id) : undefined;
+    if (!Number.isSafeInteger(tabId)) throw new Error("Open Capture this job from the job tab.");
     const key = record && await session();
     if (!key) throw new Error("Unlock ApplyTrack to continue.");
-    const result = await capture();
-    if (result?.platform !== "Indeed") return result;
-    const details = await readIndeedDetails(key);
-    return fillIndeedDetails(result, details[postingId("Indeed", result.jobUrl)]);
+    try {
+      const draft = await capture(tabId);
+      if (draft?.platform === "Glints" && !draft.jobUrl) {
+        return { draft, tabId, warning: "Could not verify the selected job link. Open its detail page or enter the job link manually." };
+      }
+      if (draft?.platform !== "Indeed") return { draft, tabId };
+      const details = await readIndeedDetails(key);
+      return { draft: fillMissingJobDetails(draft, details[postingId("Indeed", draft.jobUrl)]), tabId };
+    } catch {
+      return { draft: {}, tabId, warning: "Could not read this page. You can enter job details manually." };
+    }
   }
   if (action === "setup") {
     if (record) throw new Error("ApplyTrack is already set up.");
-    const password = requirePassphrase(input.password);
+    const password = requireVaultPassword(input.password);
     const code = normalizeCode(input.code);
     const data = input.backup ? await importData(input) : emptyData();
     const key = newDataKey();
@@ -430,7 +590,7 @@ async function handle({ action, input = {} }) {
     const code = normalizeCode(input.oldCode);
     const replacement = normalizeCode(input.code);
     if (code === replacement) throw new Error("Save a different recovery code.");
-    const password = requirePassphrase(input.password);
+    const password = requireVaultPassword(input.password);
     const key = await unlockKey(code, record.recoveryKey, RECOVERY);
     const data = await decryptVault(key, record.payload);
     const [passwordKey, recoveryKey] = await Promise.all([
@@ -451,7 +611,7 @@ async function handle({ action, input = {} }) {
   if (action === "change-password" || action === "rotate-code") {
     await unlockKey(input.currentPassword, record.passwordKey, PASSWORD);
     const passwordKey = action === "change-password"
-      ? await protect(requirePassphrase(input.password), key, PASSWORD) : record.passwordKey;
+      ? await protect(requireVaultPassword(input.password), key, PASSWORD) : record.passwordKey;
     const recoveryKey = action === "rotate-code"
       ? await protect(normalizeCode(input.code), key, RECOVERY) : record.recoveryKey;
     await writeVault({ ...record, passwordKey, recoveryKey });
@@ -607,7 +767,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const failure = (error) => respond({ ok: false, error: error instanceof Error ? error.message : "The operation failed." });
   if (message.type === "vault-request" && trustedPages.some((page) => chrome.runtime.getURL(page) === url)) {
     const operation = message.action === "sync-board" ? syncBoard(message.input ?? {})
-      : message.action === "register-boards" ? reconcileScripts() : serialize(() => handle(message));
+      : message.action === "register-boards" ? reconcileScripts() : serialize(() => handle(message, sender));
     operation.then((value) => respond({ ok: true, value }), failure);
     return true;
   }
@@ -618,6 +778,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     return;
   }
   const accepted = message.type === "APPLYTRACK_CAPTURE" ||
+    (message.type === "APPLYTRACK_GLINTS_SUBMITTED" && platform === "Glints") ||
+    (message.type === "APPLYTRACK_GLINTS_MODAL_CONFIRM" && platform === "Glints") ||
     (message.type.startsWith("APPLYTRACK_FLOW_") && (platform === "JobStreet" || platform === "Glints" ||
       /^https:\/\/smartapply\.indeed\.com\/beta\/indeedapply\//i.test(sender.url))) ||
     (message.type === "APPLYTRACK_KALIBRR_SUBMITTED" && platform === "Kalibrr") ||
@@ -625,9 +787,27 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     (message.type === "APPLYTRACK_INDEED_STATUS" && indeedMyJobs.test(sender.url)) ||
     (message.type === "APPLYTRACK_INDEED_DETAILS" && /^https:\/\/(?:id|www)\.indeed\.com\//.test(sender.url));
   if (!accepted) return;
-  serialize(() => platformMessage(message, sender, platform)).then(async ({ locationLookup, indeedLookup, ...reply }) => {
+  const prepare = message.type === "APPLYTRACK_GLINTS_SUBMITTED"
+    ? loadGlintsSubmissionDetails(sender, message).then(({ details, sessionId }) => ({ ...message, details, captureSessionId: sessionId }))
+    : message.type === "APPLYTRACK_GLINTS_MODAL_CONFIRM"
+      ? (async () => {
+        const url = new URL(sender.url);
+        if (!/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/){0,2}(?:opportunities\/)?jobs\/recommended(?:\/|$)/i.test(url.pathname) ||
+          typeof message.jobTitle !== "string" || typeof message.companyName !== "string" ||
+          typeof message.observedAt !== "string" || Math.abs(Date.now() - Date.parse(message.observedAt)) > 30_000) return { ...message };
+        const current = await activeSession();
+        if (!current || !await hasAccess("Glints")) return { ...message };
+        const record = await readVault();
+        if (!record) return { ...message };
+        const { data } = await openData(record);
+        if (data.settings.autoCapture?.Glints !== true) return { ...message };
+        const details = await findRecentGlintsApplication(message.jobTitle, message.companyName, message.observedAt).catch(() => undefined);
+        return { ...message, details, captureSessionId: current.id };
+      })()
+      : Promise.resolve(message);
+  prepare.then((prepared) => serialize(() => platformMessage(prepared, sender, platform))).then(async ({ locationLookup, metadataLookup, ...reply }) => {
     if (locationLookup) await fillKalibrrCaptureLocation(sender, locationLookup).catch(() => {});
-    if (indeedLookup) await fillIndeedCaptureMetadata(indeedLookup).catch(() => {});
+    if (metadataLookup) await fillCaptureMetadata(metadataLookup).catch(() => {});
     return reply;
   }).then(respond, failure);
   return true;

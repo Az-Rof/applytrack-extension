@@ -39,6 +39,12 @@ input:not([type=checkbox]) {
   width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: 8px;
   background: var(--surface); color: var(--ink); padding: 8px 10px;
 }
+.password-field { position: relative; display: block; }
+.password-group { display: grid; gap: 5px; }
+.password-field input { display: block; padding-right: 44px; }
+.password-toggle { position: absolute; top: 50%; right: 5px; display: inline-flex; width: 34px; height: 34px; align-items: center; justify-content: center; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--muted); transform: translateY(-50%); }
+.password-toggle:hover { background: var(--brand-soft); }
+.password-toggle:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
 .brand { display: flex; align-items: center; gap: 9px; color: var(--ink); font-weight: 750; letter-spacing: -.025em; }
 .brand img { width: 31px; height: 31px; border-radius: 7px; }
 .container { width: min(1150px, calc(100% - 48px)); margin: auto; }

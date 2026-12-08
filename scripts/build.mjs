@@ -33,7 +33,7 @@ try {
     copy("reminders"),
     ...["board-readers.mjs", "capture.mjs", "indeed-posting.mjs", "jobstreet-posting.mjs", "platforms.mjs", "readers.mjs"]
       .map((name) => copy("job-boards/" + name)),
-    ...["dashboard.html", "popup.html", "vault.html", "style.css"].map((name) => copy("ui/" + name, name)),
+    ...["dashboard.html", "popup.html", "capture-panel.html", "vault.html", "style.css"].map((name) => copy("ui/" + name, name)),
     copy("ui/interface.mjs"),
     ...["inter-latin.woff2", "inter-OFL.txt"].map((name) => copy("assets/" + name, "ui/" + name)),
   ]);
@@ -48,7 +48,13 @@ try {
   await Promise.allSettled([
     build({
       ...bundleOptions,
-      entryPoints: { dashboard: "src/ui/dashboard.jsx", popup: "src/ui/popup.mjs" },
+      format: "iife",
+      entryPoints: ["src/job-boards/content/content.js", "src/job-boards/content/jobstreet.js"],
+      outdir: join(staging, "adapters"),
+    }),
+    build({
+      ...bundleOptions,
+      entryPoints: { dashboard: "src/ui/dashboard.jsx", popup: "src/ui/popup.mjs", "capture-panel": "src/ui/capture-panel.mjs" },
       outdir: join(staging, "ui"),
       splitting: true,
       chunkNames: "chunks/[name]-[hash]",

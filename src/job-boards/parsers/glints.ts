@@ -53,6 +53,7 @@ const EMPLOYMENT_TYPE_MAP: Record<string, string> = {
   FULL_TIME: "Full-time",
   PART_TIME: "Part-time",
   CONTRACT: "Contract",
+  CONTRACTOR: "Contract",
   INTERNSHIP: "Internship",
   PROJECT_BASED: "Freelance",
 };

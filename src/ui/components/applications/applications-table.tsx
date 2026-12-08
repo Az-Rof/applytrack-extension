@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Maximize2,
   Minimize2,
+  SlidersHorizontal,
   Trash2,
   X,
 } from "lucide-react";
@@ -37,6 +38,8 @@ export type ApplicationTableRow = {
   platform: string;
   location: string | null;
   companyLocation?: string;
+  employmentType?: string;
+  salary?: string;
   jobUrl: string | null;
   appliedAt: string;
   appliedAtUnknown?: boolean;
@@ -54,8 +57,16 @@ const SORTABLE_COLUMNS: {
   { key: "jobTitle", label: "Position" },
   { key: "platform", label: "Platform" },
   { key: "appliedAt", label: "Applied" },
+  { key: "progress", label: "Progress" },
   { key: "status", label: "Status" },
 ];
+
+const OPTIONAL_COLUMNS = [
+  { key: "employmentType", label: "Employment type" },
+  { key: "salary", label: "Salary" },
+  { key: "companyLocation", label: "Company location" },
+  { key: "source", label: "Added via" },
+] as const;
 
 function StageProgressBar({ status }: { status: ApplicationStatus }) {
   const pct = progressPercent(status);
@@ -115,6 +126,8 @@ export function ApplicationsTable({
     null,
   );
   const [fullscreen, setFullscreen] = useState(false);
+  const [showColumnChooser, setShowColumnChooser] = useState(false);
+  const [visibleColumns, setVisibleColumns] = useState<string[]>([]);
   const [drawerId, setDrawerId] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [rowBusyId, setRowBusyId] = useState<string | null>(null);
@@ -306,9 +319,36 @@ export function ApplicationsTable({
               </div>
             )}
 
+            {fullscreen && (
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-label="Choose table columns"
+                  aria-expanded={showColumnChooser}
+                  onClick={() => setShowColumnChooser((open) => !open)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-50 dark:border-white/10 dark:bg-[#1E2028] dark:text-zinc-300 dark:hover:bg-white/10"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" /> Columns
+                </button>
+                {showColumnChooser && (
+                  <div className="absolute right-0 top-full z-30 mt-2 w-52 rounded-xl border border-slate-200 bg-white p-2 shadow-xl dark:border-white/10 dark:bg-[#1C1E24]">
+                    <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:text-zinc-500">Show columns</p>
+                    {OPTIONAL_COLUMNS.map((column) => (
+                      <label key={column.key} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-slate-700 hover:bg-slate-50 dark:text-zinc-200 dark:hover:bg-white/5">
+                        <input type="checkbox" checked={visibleColumns.includes(column.key)} onChange={(event) => setVisibleColumns((current) => event.target.checked ? [...current, column.key] : current.filter((key) => key !== column.key))} className="h-3.5 w-3.5 rounded accent-indigo-600" />
+                        {column.label}
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             <button
               type="button"
-              onClick={() => setFullscreen((v) => !v)}
+              onClick={() => {
+                setFullscreen((v) => !v);
+                setShowColumnChooser(false);
+              }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-50 dark:border-white/10 dark:bg-[#1E2028] dark:text-zinc-300 dark:hover:bg-white/10"
               title={fullscreen ? "Exit full screen" : "Full screen table"}
             >
@@ -420,11 +460,30 @@ export function ApplicationsTable({
                 })}
 
                 <th scope="col" className="px-4 py-3">Location</th>
-                <th className="hidden px-4 py-3 lg:table-cell">Progress</th>
+                {fullscreen && visibleColumns.includes("employmentType") && <th className="px-4 py-3">Employment type</th>}
+                {fullscreen && visibleColumns.includes("salary") && <th className="px-4 py-3">Salary</th>}
+                {fullscreen && visibleColumns.includes("companyLocation") && <th className="px-4 py-3">Company location</th>}
+                {fullscreen && visibleColumns.includes("source") && <th className="px-4 py-3">Added via</th>}
+                {(() => {
+                  const col = SORTABLE_COLUMNS.find((item) => item.key === "progress")!;
+                  const isSorted = sortBy === col.key;
+                  return (
+                    <th className={cn("hidden relative px-4 py-3 select-none lg:table-cell", isSorted && "border-t-2 border-t-violet-500 bg-[var(--table-sort-bg)] text-violet-700 dark:text-violet-300")}>
+                      <button type="button" onClick={(e) => { e.stopPropagation(); setOpenSortMenu((cur) => cur === col.key ? null : col.key); }} className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider hover:text-[#1C1C1C] dark:hover:text-white">
+                        Progress {isSorted ? (sortDir === "asc" ? <ArrowUp className="h-3.5 w-3.5" /> : <ArrowDown className="h-3.5 w-3.5" />) : <ArrowUpDown className="h-3 w-3 opacity-45" />}
+                      </button>
+                      {openSortMenu === col.key && <div onClick={(e) => e.stopPropagation()} className="absolute left-3 top-full z-20 mt-1 w-40 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 text-xs font-medium normal-case tracking-normal text-slate-700 shadow-lg dark:border-white/10 dark:bg-[#1C1E24] dark:text-zinc-200">
+                        <button type="button" onClick={() => applySort(col.key, "asc")} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-white/5"><ArrowUp className="h-3.5 w-3.5" /> Ascending</button>
+                        <button type="button" onClick={() => applySort(col.key, "desc")} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-white/5"><ArrowDown className="h-3.5 w-3.5" /> Descending</button>
+                        {isSorted && <button type="button" onClick={resetSort} className="mt-0.5 flex w-full items-center gap-2 border-t border-slate-100 px-2.5 py-1.5 text-left text-slate-400 hover:bg-slate-100 dark:border-white/10 dark:text-zinc-500 dark:hover:bg-white/5">Reset sort</button>}
+                      </div>}
+                    </th>
+                  );
+                })()}
 
                 {/* Status Sortable Header */}
                 {(() => {
-                  const col = SORTABLE_COLUMNS[3];
+                  const col = SORTABLE_COLUMNS.find((item) => item.key === "status")!;
                   const isSorted = sortBy === col.key;
                   return (
                     <th
@@ -561,6 +620,11 @@ export function ApplicationsTable({
                     <td className="px-4 py-3 text-xs text-slate-600 dark:text-zinc-300">
                       {app.location || (app.companyLocation ? `Company: ${app.companyLocation}` : "—")}
                     </td>
+
+                    {fullscreen && visibleColumns.includes("employmentType") && <td className="px-4 py-3 text-xs text-slate-600 dark:text-zinc-300">{app.employmentType || "—"}</td>}
+                    {fullscreen && visibleColumns.includes("salary") && <td className="px-4 py-3 text-xs text-slate-600 dark:text-zinc-300">{app.salary || "—"}</td>}
+                    {fullscreen && visibleColumns.includes("companyLocation") && <td className="px-4 py-3 text-xs text-slate-600 dark:text-zinc-300">{app.companyLocation || "—"}</td>}
+                    {fullscreen && visibleColumns.includes("source") && <td className="px-4 py-3 text-xs text-slate-600 dark:text-zinc-300">{app.source}</td>}
 
                     <td className="hidden px-4 py-3 lg:table-cell">
                       <StageProgressBar status={app.status} />

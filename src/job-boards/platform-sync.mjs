@@ -2,6 +2,8 @@
 import { findDuplicate, statuses } from "../applications/model.mjs";
 import { platformForUrl, postingId } from "./platforms.mjs";
 
+export { aggregateGlintsPayloads };
+
 const baseline = new Set(["SAVED", "CLICKED_APPLY", "APPLIED"]);
 const terminal = new Set(["OFFER", "ACCEPTED", "REJECTED", "WITHDRAWN"]);
 const indeedStatuses = new Set(["APPLIED", "INTERVIEW", "OFFER", "ACCEPTED", "REJECTED", "WITHDRAWN"]);
@@ -33,11 +35,13 @@ function cleanCandidate(platform, row, now) {
   const jobTitle = text(row.jobTitle);
   const companyName = text(row.companyName);
   if (!jobTitle || !companyName) return undefined;
+  const employmentType = text(row.employmentType, 100);
   return {
     ...row, jobTitle, companyName, platform, jobUrl: url.href,
     externalId: text(row.externalId) || id,
     location: text(row.location), companyLocation: text(row.companyLocation),
-    employmentType: text(row.employmentType, 100), salary: text(row.salary, 100),
+    employmentType: platform === "Glints" && /^contractor$/i.test(employmentType) ? "Contract" : employmentType,
+    salary: text(row.salary, 100),
     jobFlag: row.jobFlag === undefined ? undefined : text(row.jobFlag),
     appliedAt: date(row.appliedAt) ?? now, observedAt: date(row.observedAt),
     reportedAppliedAt: date(row.appliedAt),

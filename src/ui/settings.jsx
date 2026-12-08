@@ -14,13 +14,24 @@ function Panel({ title, children, wide = false }) {
   </section>;
 }
 
-function Password({ name, label, optional = false, fresh = false }) {
-  return <label className="block">
-    <span className="label">{label}</span>
-    <input className="input" name={name} type="password" required={!optional}
-      minLength={fresh ? 12 : undefined} maxLength={256}
-      autoComplete={fresh ? "new-password" : "current-password"} />
-  </label>;
+function Password({ name, label, optional = false, minLength }) {
+  const [visible, setVisible] = useState(false);
+  const id = `password-${name}`;
+  return <div className="password-group">
+    <label className="label" htmlFor={id}>{label}</label>
+    <span className="password-field">
+      <input id={id} className="input" name={name} type={visible ? "text" : "password"} required={!optional}
+        minLength={minLength} maxLength={256}
+        autoComplete={minLength ? "new-password" : "current-password"} />
+      <button type="button" className="password-toggle" aria-controls={id} aria-pressed={visible}
+        aria-label={`${visible ? "Hide" : "Show"} ${label.toLowerCase()}`} onClick={() => setVisible(!visible)}>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+          <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" />
+          {visible ? <path d="m3 3 18 18" /> : <circle cx="12" cy="12" r="3" />}
+        </svg>
+      </button>
+    </span>
+  </div>;
 }
 
 function matching(fields, name) {
@@ -88,8 +99,8 @@ function Backup({ lastBackupAt }) {
       toast("Encrypted backup prepared");
     }}>
       <p className="text-sm text-slate-500 dark:text-zinc-400">Save your backup passphrase separately from the file.</p>
-      <Password name="passphrase" label="Backup passphrase (12+ characters)" fresh />
-      <Password name="confirmation" label="Confirm backup passphrase" fresh />
+      <Password name="passphrase" label="Backup passphrase (12+ characters)" minLength={12} />
+      <Password name="confirmation" label="Confirm backup passphrase" minLength={12} />
     </Form>}
     {mode === "import" && !preview && <Form title="Preview import" onSubmit={async (fields) => {
       const input = { backup: await readBackupFile(fields.get("file")), passphrase: fields.get("passphrase") };
@@ -214,8 +225,8 @@ function Security() {
     }}>
       <Password name="currentPassword" label="Current password" />
       {mode === "password" ? <>
-        <Password name="password" label="New password (12+ characters)" fresh />
-        <Password name="confirmation" label="Confirm password" fresh />
+        <Password name="password" label="New password (8+ characters)" minLength={8} />
+        <Password name="confirmation" label="Confirm password" minLength={8} />
       </> : <>
         <p className="text-sm">Keep this recovery code somewhere separate from your Chrome profile.</p>
         <code className="block break-all rounded-xl bg-slate-100 p-3 dark:bg-white/10">{code}</code>

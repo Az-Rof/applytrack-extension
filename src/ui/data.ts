@@ -1,5 +1,5 @@
 ﻿import type { Application, ApplicationRecord, ApplicationSortField, SortDirection } from "@/applications/types";
-import type { ApplicationStatus, AutoStatusTarget } from "@/applications/status";
+import { progressPercent, type ApplicationStatus, type AutoStatusTarget } from "@/applications/status";
 import type { InsightReport } from "@/analytics/insight-rules";
 
 export type { ApplicationSortField, SortDirection } from "@/applications/types";
@@ -67,17 +67,21 @@ export async function listApplications(filters: Filters = {}) {
   const rows = applications.filter((item) =>
     !item.archived && (!filters.platform || filters.platform === item.platform) &&
     (!filters.status || filters.status === item.status) &&
-    (!q || item.jobTitle.toLowerCase().includes(q) || item.companyName.toLowerCase().includes(q)) &&
+    (!q || [item.jobTitle, item.companyName, item.location]
+      .some((value) => value?.toLowerCase().includes(q))) &&
     (!Number.isFinite(from) || Date.parse(item.appliedAt) >= from) &&
     (!Number.isFinite(to) || Date.parse(item.appliedAt) <= to),
   ).map(viewApplication);
   const sortBy = filters.sortBy ?? "appliedAt";
   const order = filters.sortDir === "asc" ? 1 : -1;
   rows.sort((a, b) => {
-    const left = a[sortBy];
-    const right = b[sortBy];
+    const left = sortBy === "progress" ? progressPercent(a.status) : a[sortBy];
+    const right = sortBy === "progress" ? progressPercent(b.status) : b[sortBy];
     const compared = left instanceof Date && right instanceof Date
-      ? left.getTime() - right.getTime() : String(left).localeCompare(String(right));
+      ? left.getTime() - right.getTime()
+      : typeof left === "number" && typeof right === "number"
+        ? left - right
+        : String(left).localeCompare(String(right));
     return order * compared || b.appliedAt.getTime() - a.appliedAt.getTime() || a.id.localeCompare(b.id);
   });
   const skip = Math.max(0, filters.skip ?? 0);

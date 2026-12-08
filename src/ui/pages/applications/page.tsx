@@ -22,6 +22,7 @@ const VALID_SORT_FIELDS = new Set<ApplicationSortField>([
   "platform",
   "status",
   "lastStatusChangeAt",
+  "progress",
 ]);
 
 const PAGE_SIZE = 20;
@@ -61,6 +62,8 @@ export default async function ApplicationsPage({
     platform: app.platform,
     location: app.location,
     companyLocation: app.companyLocation,
+    employmentType: app.employmentType,
+    salary: app.salary,
     jobUrl: app.jobUrl,
     appliedAt: app.appliedAt.toISOString(),
     appliedAtUnknown: "appliedAtUnknown" in app && app.appliedAtUnknown === true,

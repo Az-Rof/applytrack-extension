@@ -61,11 +61,42 @@ function input(name, attributes = {}) {
   return control;
 }
 
+function eyeIcon(hidden) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [name, value] of Object.entries({ viewBox: "0 0 24 24", width: "18", height: "18", fill: "none", stroke: "currentColor", "stroke-width": "1.8", "aria-hidden": "true" })) svg.setAttribute(name, value);
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z");
+  svg.append(path);
+  if (hidden) {
+    const slash = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    slash.setAttribute("d", "m3 3 18 18");
+    svg.append(slash);
+  } else {
+    const pupil = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    pupil.setAttribute("cx", "12"); pupil.setAttribute("cy", "12"); pupil.setAttribute("r", "3");
+    svg.append(pupil);
+  }
+  return svg;
+}
+
 function password(name, title, fresh = false) {
-  return label(title, input(name, {
-    type: "password", autocomplete: fresh ? "new-password" : "current-password",
-    minlength: fresh ? 12 : undefined, maxlength: 256, required: true,
-  }));
+  const control = input(name, {
+    id: `password-${name}`, type: "password", autocomplete: fresh ? "new-password" : "current-password",
+    minlength: fresh ? 8 : undefined, maxlength: 256, required: true,
+  });
+  const toggle = button("", () => {
+    const visible = control.type === "password";
+    control.type = visible ? "text" : "password";
+    toggle.replaceChildren(eyeIcon(visible));
+    toggle.setAttribute("aria-label", `${visible ? "Hide" : "Show"} ${title.toLowerCase()}`);
+    toggle.setAttribute("aria-pressed", String(visible));
+  }, "password-toggle");
+  toggle.setAttribute("aria-controls", control.id);
+  toggle.setAttribute("aria-label", `Show ${title.toLowerCase()}`);
+  toggle.setAttribute("aria-pressed", "false");
+  toggle.replaceChildren(eyeIcon(false));
+  return element("div", { class: "password-group" }, element("label", { for: control.id }, title),
+    element("span", { class: "password-field" }, control, toggle));
 }
 
 function form(fields, submitLabel, onSubmit, cancel) {
@@ -118,7 +149,7 @@ function showSetup(restoring = false) {
     form([
       ...(restoring ? [label("ApplyTrack backup or legacy export", input("file", { type: "file", accept: ".json", required: true })),
         password("passphrase", "Backup passphrase, if encrypted")] : []),
-      password("password", "New password (12+ characters)", true),
+      password("password", "New password (8+ characters)", true),
       password("confirmation", "Confirm password", true),
       showCode(code),
     ], restoring ? "Restore and open" : "Create local vault", async (fields) => {
@@ -148,7 +179,7 @@ function showRecovery() {
   page("Recover access", "Use your saved recovery code to set a new password. Save the replacement code before continuing.", [
     form([
       label("Current recovery code", input("oldCode", { required: true, autocomplete: "off", maxlength: 70 })),
-      password("password", "New password (12+ characters)", true),
+      password("password", "New password (8+ characters)", true),
       password("confirmation", "Confirm password", true),
       showCode(code),
     ], "Recover access", async (fields) => {

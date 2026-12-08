@@ -155,9 +155,32 @@ try {
   target = await connect(dashboard.webSocketDebuggerUrl);
   await heading("Create your password");
   const firstCode = await evaluate("document.querySelector('code').textContent");
-  const firstPassword = "automated-test passphrase";
-  const secondPassword = "automated-test replacement";
+  const firstPassword = upgradeFrom ? "automated-test passphrase" : "Qa7!xT2#";
+  const secondPassword = upgradeFrom ? "automated-test replacement" : "Zt6!pN3#";
   const backupPassphrase = "automated-test backup";
+  const checkPasswordToggle = (id) => `(async () => {
+    const input = document.getElementById(${JSON.stringify(id)});
+    const button = document.querySelector('.password-toggle[aria-controls="' + input.id + '"]');
+    if (button.querySelector('svg')?.namespaceURI !== 'http://www.w3.org/2000/svg') return false;
+    const sample = 'test-only';
+    input.value = sample;
+    button.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const shown = input.type === 'text' && button.getAttribute('aria-pressed') === 'true' && input.value === sample;
+    button.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const hidden = input.type === 'password' && button.getAttribute('aria-pressed') === 'false' && input.value === sample;
+    input.value = '';
+    return shown && hidden;
+  })()`;
+  if (!upgradeFrom) {
+    const rejected = await call("setup", { password: "Qa7!xT2", code: firstCode });
+    assert.equal(rejected.ok, false);
+    assert.match(rejected.error, /8 and 256 characters/);
+    assert.equal(await evaluate("document.querySelector('[name=password]').minLength"), 8);
+    assert.equal(await evaluate(checkPasswordToggle("password-password")), true);
+    assert.equal(await evaluate(checkPasswordToggle("password-confirmation")), true);
+  }
   await evaluate("(function(){for(const field of document.querySelectorAll('input[type=password]')) field.value=" +
     JSON.stringify(firstPassword) + "; document.querySelector('input[type=checkbox]').click(); document.querySelector('form').requestSubmit();})()");
   await until(async () => await evaluate("document.querySelector('h1')?.textContent") === "Overview");
@@ -178,6 +201,7 @@ try {
   await expectOk("add-reminder", { applicationId: app.id, dueAt: "2030-01-01", message: "Check in" });
 
   const backup = await expectOk("export", { passphrase: backupPassphrase });
+  assert.equal((await call("export", { passphrase: "Qa7!xT2#" })).ok, false);
   assert.equal(JSON.stringify(backup).includes("Developer"), false);
   const preview = await expectOk("preview-import", { backup, passphrase: backupPassphrase });
   assert.equal(preview.added, 0);
@@ -215,6 +239,18 @@ try {
   await withNavigation(() => expectOk("unlock", { password: secondPassword }));
   await heading("Developer");
   assert.equal((await expectOk("read")).applications[0].status, "INTERVIEW");
+  const changedPassword = "Ye9!pR2?";
+  if (!upgradeFrom) {
+    const rejected = await call("change-password", { currentPassword: secondPassword, password: "Ye9!pR2" });
+    assert.equal(rejected.ok, false);
+    assert.match(rejected.error, /8 and 256 characters/);
+    await expectOk("change-password", { currentPassword: secondPassword, password: changedPassword });
+    await withNavigation(() => expectOk("lock"));
+    await heading("Unlock ApplyTrack");
+    await withNavigation(() => expectOk("unlock", { password: changedPassword }));
+    await heading("Developer");
+    await expectOk("change-password", { currentPassword: changedPassword, password: secondPassword });
+  }
   await expectOk("settings", { lockMinutes: null, notifications: false });
 
   await stop();
@@ -248,6 +284,7 @@ try {
     .find(({ id }) => id === tab.targetId));
   target = await connect(reopened.webSocketDebuggerUrl);
   await heading("Unlock ApplyTrack");
+  assert.equal(await evaluate(checkPasswordToggle("password-password")), true);
   await withNavigation(() => expectOk("unlock", { password: secondPassword }));
   await heading("Overview");
   const reopenedData = await expectOk("read");
@@ -276,6 +313,11 @@ try {
   await heading("Local settings");
   assert.equal(await evaluate("window.settingsRouteMarker"), 1);
   assert.equal(await evaluate("location.pathname + location.hash"), "/dashboard.html#/settings");
+  await evaluate("[...document.querySelectorAll('button')].find(button => button.textContent === 'Change password').click()");
+  await until(() => evaluate("Boolean(document.querySelector('#password-currentPassword'))"));
+  assert.equal(await evaluate("document.querySelector('#password-password').minLength"), 8);
+  assert.equal(await evaluate(checkPasswordToggle("password-currentPassword")), true);
+  assert.equal(await evaluate(checkPasswordToggle("password-password")), true);
   await evaluate("document.querySelector('select[name=lockMinutes]').value='30'; document.querySelector('main form').requestSubmit()");
   await until(async () => (await expectOk("read")).settings.lockMinutes === 30);
   assert.equal(await evaluate("chrome.alarms.get('vault-lock').then(Boolean)"), true);
@@ -372,6 +414,10 @@ try {
       });
       return result.value;
     });
+    const toggle = await popupClient.call("Runtime.evaluate", {
+      expression: checkPasswordToggle("authPassword"), returnByValue: true, awaitPromise: true,
+    });
+    assert.equal(toggle.result.value, true, toggle.exceptionDetails?.exception?.description);
   } finally {
     popupClient.close();
     await browser.call("Target.closeTarget", { targetId: popupTarget.targetId });
@@ -427,6 +473,8 @@ try {
     const fixtureHosts = [
       "glints.com", "id.jobstreet.com", "www.linkedin.com", "myjobs.indeed.com", "id.indeed.com", "smartapply.indeed.com", "jobseeker.kalibrr.com",
     ];
+    const glintsFirstId = "b1000000-0000-4000-8000-000000000001";
+    const glintsSecondId = "b1000000-0000-4000-8000-000000000002";
     await site.call("Fetch.enable", { patterns: fixtureHosts.map((host) => ({ urlPattern: "https://" + host + "/*" })) });
     site.on("Fetch.requestPaused", ({ requestId, request }) => {
       const url = new URL(request.url);
@@ -466,7 +514,25 @@ try {
             salary: { label: "Rp 5 juta" }, location: { label: "Jakarta Selatan" } } } } :
             { viewer: { appliedJobs: { edges: [{ node: seek }] } } };
         const errors = request.postData === "failed-submit" ? [{ message: "Fixture submission rejected" }] : undefined;
-        body = api ? JSON.stringify([{ data, errors }]) :
+        body = ["/capture-fixture", "/id/jobs"].includes(url.pathname) ?
+          '<!doctype html><main><h1>Job search</h1><article><h2>Recommended job</h2>' +
+          '<span data-automation="advertiser-name">Other Company</span><span data-automation="job-detail-salary">Rp 99 juta</span></article>' +
+          '<section role="dialog"><h2 data-automation="job-detail-title">Selected Analyst</h2>' +
+          '<span data-automation="advertiser-name">Selected Company</span>' +
+          (url.searchParams.get("jobId") === "895"
+            ? '<a href="/id/Data-Entry-Role-jobs/in-Pagedangan-Banten">Pagedangan, Banten</a>' +
+              '<a href="/id/Data-Entry-Role-jobs/contract-temp">Kontrak/Temporer</a><span>Gaji tidak ditampilkan</span>'
+            : '<span data-automation="job-detail-location">Bekasi, Jawa Barat</span>' +
+              '<span data-automation="job-detail-work-type">Kontrak/Temporer</span><span data-automation="job-detail-salary">Gaji tidak ditampilkan</span>') +
+          '<a href="/id/job/891">Open posting</a>' +
+          (url.pathname === "/id/jobs" ? (url.searchParams.get("jobId") === "895"
+            ? '<a id="preview-apply" data-automation="job-detail-apply" href="/id/job/895/apply" target="_blank" rel="noopener" ' +
+              'onclick="window.open(\'about:blank\',\'_blank\',\'noopener\');return false">Lamaran Cepat</a>'
+            : url.searchParams.get("jobId") === "894"
+            ? '<button id="preview-apply" data-automation="job-detail-apply">Lamaran Cepat</button>'
+            : '<a id="preview-apply" data-automation="job-detail-apply" href="/id/job/893/apply">Lamaran Cepat</a>') : "") +
+          '</section></main>' :
+          api ? JSON.stringify([{ data, errors }]) :
           url.pathname.includes("/job/") ? '<!doctype html><title>Capture fixture</title>' + apply :
             body + '<script>fetch("/graphql", {method:"POST"})</script>';
         if (api && !request.postData) body = JSON.stringify({ data });
@@ -500,6 +566,35 @@ try {
             '<div>Dilamar <span>2j yang lalu</span><span>(Diposting 1mgg yang lalu)</span></div></div>' +
             '<div><a href="/jobs/view/346">Data Engineer</a><div>Fixture Company</div>' +
             '<div>Dilamar 1h yang lalu (Dibagikan 2mgg yang lalu)</div></div></main>';
+      } else if (url.hostname === "glints.com" && url.pathname.startsWith("/api/v2/v2/jobs/") && url.pathname.endsWith("/applications")) {
+        const submittedJobId = url.pathname.split("/").at(-2);
+        responseCode = url.searchParams.has("failed") ? 422 : 200;
+        body = JSON.stringify({ data: {
+          id: "b1000000-0000-4000-8000-000000000004",
+          JobId: url.searchParams.has("mismatch") ? glintsSecondId : submittedJobId,
+          createdAt: "2026-12-08T03:28:00.000Z",
+        } });
+      } else if (url.hostname === "glints.com" && url.pathname.startsWith("/api/v2/job/")) {
+        const first = url.pathname.endsWith(glintsFirstId);
+        body = JSON.stringify({ data: {
+          id: first ? glintsFirstId : glintsSecondId, isApplied: false,
+          title: first ? "Operations Assistant" : "Fullstack Developer",
+          company: { displayName: first ? "First Company" : "Second Company" },
+          type: "CONTRACTOR", shouldShowSalary: false,
+          location: { name: first ? "Sepatan" : "Bekasi Timur", level: 4, parents: [
+            { name: first ? "Tangerang" : "Bekasi", level: 3 },
+            { name: first ? "Banten" : "Jawa Barat", level: 2 },
+          ] },
+        } });
+      } else if (url.hostname === "glints.com" && url.pathname === "/id/opportunities/jobs/recommended") {
+        body = '<!doctype html><main><h1>Pekerjaan yang direkomendasikan untuk kamu</h1>' +
+          '<aside><article><a href="/id/opportunities/jobs/operations-assistant/' + glintsFirstId + '">Operations Assistant</a>' +
+          '<a href="/id/companies/first">First Company</a><span>Kontrak</span><span>Gaji Tidak Ditampilkan</span><span>Tangerang, Banten</span></article>' +
+          '<article><a href="/id/opportunities/jobs/fullstack-developer/' + glintsSecondId + '">Fullstack Developer</a>' +
+          '<a href="/id/companies/second">Second Company</a><span>Kontrak</span><span>Gaji Tidak Ditampilkan</span><span>Bekasi, Jawa Barat</span></article></aside>' +
+          '<section id="selected-job"><header><h2>Operations Assistant</h2><a href="/id/companies/first">First Company</a>' +
+          '<button>Lamar</button></header></section></main>' +
+          '<script>Promise.all(["' + glintsFirstId + '", "' + glintsSecondId + '"].map(id => fetch("/api/v2/job/" + id).then(response => response.json()))).then(() => document.body.dataset.loaded="yes")</script>';
       } else if (url.hostname === "glints.com" && url.pathname === "/id/user/applications") {
         body = '<!doctype html><title>My applications</title><main><div role="status">Lamaranmu berhasil dikirim!</div></main>';
       } else if (url.hostname === "glints.com" && url.pathname.startsWith("/id/opportunities/jobs/")) {
@@ -672,6 +767,14 @@ try {
             globalThis.fetch = async (url) => {
               const path = new URL(url);
               if (path.origin !== "https://glints.com") throw new Error("Unexpected request: " + url);
+              if (path.pathname === "/api/me/applications/b1000000-0000-4000-8000-000000000004") return Response.json({
+                isAuthenticated: true, data: {
+                  id: "b1000000-0000-4000-8000-000000000004", JobId: "${glintsFirstId}",
+                  status: "NEW", createdAt: "2026-12-08T03:28:00.000Z",
+                  job: { id: "${glintsFirstId}", title: "Operations Assistant", company: { name: "First Company" },
+                    type: "CONTRACTOR", location: { level: 3, name: "Tangerang", parents: [{ level: 2, name: "Banten" }] } },
+                },
+              });
               if (path.pathname === "/api/me/applications") return Response.json({ count: 1, data: [row] });
               if (path.pathname === "/api/me/applications/" + row.id) return Response.json({ data: row });
               if (path.pathname === "/api/companies" && path.searchParams.get("includeHierarchicalLocation") === "true" &&
@@ -794,6 +897,97 @@ try {
           .catch((error) => { throw new Error("JobStreet " + (samePage ? "same-page mutation" : "form confirmation") + " was missed", { cause: error }); });
         assert.equal(item.status, "APPLIED");
       }
+      await openFixture("https://id.jobstreet.com/id/jobs?jobId=893");
+      await clickFixture("#preview-apply");
+      await until(async () => (await site.call("Runtime.evaluate", {
+        expression: "location.pathname === '/id/job/893/apply' && document.readyState === 'complete'", returnByValue: true,
+      })).result.value);
+      assert.equal((await expectOk("read")).applications.some(({ externalId }) => externalId === "893"), false);
+      await site.call("Runtime.evaluate", {
+        expression: "fetch('/graphql', {method:'POST', body:'submit'}).then(r=>r.json())", awaitPromise: true,
+      });
+      const previewApplication = await until(async () => (await expectOk("read")).applications
+        .find(({ externalId, jobTitle }) => externalId === "893" && jobTitle === "Selected Analyst"))
+        .catch((error) => { throw new Error("JobStreet preview lost the selected job details during navigation", { cause: error }); });
+      assert.equal(previewApplication.companyName, "Selected Company");
+      assert.equal(previewApplication.location, "Bekasi, Jawa Barat");
+      assert.equal(previewApplication.employmentType, "Kontrak/Temporer");
+      assert.equal(previewApplication.salary, "");
+      await openFixture("https://id.jobstreet.com/id/jobs?jobId=895");
+      const oldTargets = new Set((await browser.call("Target.getTargets")).targetInfos.map(({ targetId }) => targetId));
+      await clickFixture("#preview-apply");
+      const applyTab = await until(async () => (await fetch(restartedBase + "/json").then((response) => response.json()))
+        .find(({ id, type, url }) => type === "page" && url === "about:blank" && !oldTargets.has(id)));
+      const applySite = await connect(applyTab.webSocketDebuggerUrl);
+      const jobStreetWorker = (await browser.call("Target.getTargets")).targetInfos
+        .find(({ type, url }) => type === "service_worker" && url.endsWith("/worker.mjs"));
+      const { sessionId: postingSession } = await browser.call("Target.attachToTarget", { targetId: jobStreetWorker.targetId, flatten: true });
+      try {
+        const posting = '<script>window.SEEK_REDUX_DATA = ' + JSON.stringify({ jobdetails: { result: { job: {
+          id: "895", workTypes: { label: "Kontrak/Temporer" }, location: { label: "Pagedangan, Banten" },
+          salary: { label: "Gaji tidak ditampilkan" },
+        } } } }) + ';</script>';
+        await browser.call("Runtime.evaluate", {
+          expression: "globalThis.previousFixtureFetch = fetch; globalThis.fetch = async (url, options) => " +
+            "url === 'https://id.jobstreet.com/id/job/895' ? new Response(" + JSON.stringify(posting) +
+            ") : previousFixtureFetch(url, options);",
+        }, postingSession);
+        await applySite.call("Fetch.enable", { patterns: [{ urlPattern: "https://id.jobstreet.com/*" }] });
+        applySite.on("Fetch.requestPaused", ({ requestId, request }) => {
+          const api = new URL(request.url).pathname === "/graphql";
+          const body = api ? JSON.stringify({ data: { submitApplication: { applicationId: "new-tab-confirmed" } } }) :
+            '<!doctype html><main><h1>Form lamaran</h1><button id="submit">Kirim lamaran</button></main>';
+          void applySite.call("Fetch.fulfillRequest", { requestId, responseCode: 200, body: Buffer.from(body).toString("base64"),
+            responseHeaders: [{ name: "Content-Type", value: api ? "application/json" : "text/html" }],
+          });
+        });
+        await applySite.call("Page.navigate", { url: "https://id.jobstreet.com/id/job/895/apply" });
+        await until(async () => (await applySite.call("Runtime.evaluate", {
+          expression: "document.readyState === 'complete' && !!document.querySelector('#submit')", returnByValue: true,
+        })).result.value);
+        const capturedInNewTab = async () => (await expectOk("read")).applications.find(({ externalId }) => externalId === "895");
+        assert.equal(await capturedInNewTab(), undefined);
+        await applySite.call("Runtime.evaluate", {
+          expression: "fetch('/graphql', {method:'POST', body:'submit'}).then(r=>r.json())", awaitPromise: true,
+        });
+        const newTabApplication = await until(capturedInNewTab)
+          .catch((error) => { throw new Error("JobStreet lost the job when the native apply form opened a new tab", { cause: error }); });
+        assert.equal(newTabApplication.jobTitle, "Selected Analyst");
+        assert.equal(newTabApplication.companyName, "Selected Company");
+        assert.equal(newTabApplication.status, "APPLIED");
+        const enrichedApplication = await until(async () => {
+          const item = await capturedInNewTab();
+          return item?.employmentType && item?.location && item;
+        }).catch((error) => { throw new Error("JobStreet Auto Capture missed the posting metadata", { cause: error }); });
+        assert.equal(enrichedApplication.employmentType, "Kontrak/Temporer");
+        assert.equal(enrichedApplication.location, "Pagedangan, Banten");
+        assert.equal(enrichedApplication.salary, "");
+        assert.equal(enrichedApplication.id, newTabApplication.id);
+        assert.equal(enrichedApplication.history.length, 1);
+      } finally {
+        await browser.call("Runtime.evaluate", {
+          expression: "globalThis.fetch = previousFixtureFetch; delete globalThis.previousFixtureFetch;",
+        }, postingSession);
+        await browser.call("Target.detachFromTarget", { sessionId: postingSession });
+        applySite.close();
+        await browser.call("Target.closeTarget", { targetId: applyTab.id });
+      }
+      await openFixture("https://id.jobstreet.com/id/jobs?jobId=894");
+      await clickFixture("#preview-apply");
+      const capturedInPreview = async () => (await expectOk("read")).applications.find(({ externalId }) => externalId === "894");
+      assert.equal(await capturedInPreview(), undefined);
+      await site.call("Runtime.evaluate", {
+        expression: "fetch('/graphql', {method:'POST', body:'failed-submit'}).then(r=>r.json())", awaitPromise: true,
+      });
+      await delay(100);
+      assert.equal(await capturedInPreview(), undefined);
+      await site.call("Runtime.evaluate", {
+        expression: "fetch('/graphql', {method:'POST', body:'submit'}).then(r=>r.json())", awaitPromise: true,
+      });
+      const inlineApplication = await until(capturedInPreview)
+        .catch((error) => { throw new Error("JobStreet ignored server confirmation on a search preview", { cause: error }); });
+      assert.equal(inlineApplication.jobTitle, "Selected Analyst");
+      assert.equal(inlineApplication.status, "APPLIED");
       const panelKey = "1234567890abcde1";
       const emptyKey = "1234567890abcde2";
       await openFixture("https://id.indeed.com/?vjk=" + panelKey);
@@ -834,6 +1028,275 @@ try {
         await browser.call("Target.detachFromTarget", { sessionId: fallbackSession });
       }
       console.log("Chrome platform fixtures passed Glints, JobStreet, LinkedIn, and Indeed automatic capture.");
+      const jobTabId = await openFixture("https://id.jobstreet.com/capture-fixture");
+      const capturePath = "capture-panel.html?tabId=" + jobTabId;
+      await evaluate("chrome.tabs.update(" + jobTabId + ", {active:true})");
+      await evaluate("chrome.sidePanel.setOptions(" + JSON.stringify({ tabId: jobTabId, path: capturePath, enabled: true }) + ")");
+      const beforePanel = await evaluate("chrome.tabs.query({}).then(tabs => tabs.length)");
+      const nativeOpen = await target.call("Runtime.evaluate", {
+        expression: "chrome.sidePanel.open({tabId:" + jobTabId + "})",
+        awaitPromise: true, userGesture: true,
+      });
+      assert.equal(nativeOpen.exceptionDetails, undefined, nativeOpen.exceptionDetails?.exception?.description);
+      const panelTarget = await until(async () => (await browser.call("Target.getTargets")).targetInfos
+        .find(({ url }) => url.endsWith(capturePath)));
+      assert.equal(await evaluate("chrome.tabs.query({}).then(tabs => tabs.length)"), beforePanel);
+      const { sessionId: panelSession } = await browser.call("Target.attachToTarget", { targetId: panelTarget.targetId, flatten: true });
+      const panelEvaluate = async (expression) => {
+        const response = await browser.call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, panelSession);
+        if (response.exceptionDetails) throw new Error(response.exceptionDetails.exception?.description ?? response.exceptionDetails.text);
+        return response.result.value;
+      };
+      try {
+        await until(() => panelEvaluate("document.querySelector('[name=jobTitle]').value === 'Selected Analyst'"));
+        await browser.call("Emulation.setEmulatedMedia", {
+          features: [{ name: "prefers-color-scheme", value: "dark" }],
+        }, panelSession);
+        await evaluate("localStorage.removeItem('applytrack-theme')");
+        const panelTheme = () => panelEvaluate("getComputedStyle(document.documentElement).colorScheme");
+        await until(async () => (await panelTheme()) === "light");
+        await evaluate("localStorage.setItem('applytrack-theme', 'dark')");
+        await until(async () => (await panelTheme()) === "dark");
+        await evaluate("localStorage.setItem('applytrack-theme', 'light')");
+        await until(async () => (await panelTheme()) === "light");
+        const draft = await panelEvaluate("Object.fromEntries(new FormData(document.querySelector('form')))");
+        assert.equal(draft.companyName, "Selected Company");
+        assert.equal(draft.platform, "JobStreet");
+        assert.equal(draft.location, "Bekasi, Jawa Barat");
+        assert.equal(draft.employmentType, "Kontrak/Temporer");
+        assert.equal(draft.salary, "");
+        assert.equal(draft.jobUrl, "https://id.jobstreet.com/id/job/891");
+        assert.equal(draft.status, "SAVED");
+        assert.equal((await expectOk("read")).applications.some(({ jobUrl }) => jobUrl === draft.jobUrl), false);
+        await panelEvaluate("document.querySelector('[name=jobTitle]').value = 'Edited Analyst'; document.querySelector('form').requestSubmit()");
+        await until(() => panelEvaluate("document.querySelector('#status').textContent === 'Job saved to your applications.'"));
+        const [saved] = (await expectOk("read")).applications.filter(({ jobUrl }) => jobUrl === draft.jobUrl);
+        assert.equal(saved.jobTitle, "Edited Analyst");
+        assert.equal(saved.status, "SAVED");
+        await panelEvaluate(`(() => {
+          const form = document.querySelector('form');
+          form.elements.namedItem('jobUrl').value = 'https://id.jobstreet.com/id/job/892';
+          const choice = form.elements.namedItem('status');
+          choice.value = 'APPLIED';
+          choice.dispatchEvent(new Event('change'));
+          form.requestSubmit();
+        })()`);
+        await until(() => panelEvaluate("document.querySelector('#status').textContent === 'Application saved as applied.'"));
+        const [applied] = (await expectOk("read")).applications.filter(({ jobUrl }) => jobUrl.endsWith("/job/892"));
+        assert.equal(applied.status, "APPLIED");
+        await withNavigation(() => expectOk("lock"));
+        await until(() => panelEvaluate("document.querySelector('#status')?.textContent === 'Unlock ApplyTrack to continue.'" +
+          " && document.querySelector('[name=jobTitle]').value === ''"));
+        await withNavigation(() => expectOk("unlock", { password: secondPassword }));
+      } finally {
+        await browser.call("Target.detachFromTarget", { sessionId: panelSession });
+      }
+      console.log("Chrome side panel captured the selected JobStreet listing without a new tab and saved an edited draft.");
+      const recommendedTab = await openFixture("https://glints.com/id/opportunities/jobs/recommended");
+      await site.call("Runtime.evaluate", {
+        expression: "document.querySelector('aside').remove();",
+      });
+      await clickFixture("#selected-job button");
+      const fromRecommended = async () => (await expectOk("read")).applications.filter(({ externalId }) =>
+        externalId === glintsFirstId || externalId === glintsSecondId);
+      await site.call("Runtime.evaluate", {
+        expression: `(() => {
+          const selected = document.querySelector('#selected-job');
+          selected.querySelector('h2').textContent = 'Fullstack Developer';
+          selected.querySelector('a').href = '/id/companies/second';
+          selected.querySelector('a').textContent = 'Second Company';
+          selected.insertAdjacentHTML('beforeend',
+            '<div role="dialog"><p>Selamat, lamaran kamu sebagai <strong>Operations Assistant</strong>' +
+            ' di <strong>First Company</strong> berhasil terkirim.</p></div>');
+        })()`,
+      });
+      const submitGlints = async (query = "") => (await site.call("Runtime.evaluate", {
+        expression: `new Promise(resolve => {
+          const request = new XMLHttpRequest();
+          request.open("POST", ${JSON.stringify("/api/v2/v2/jobs/" + glintsFirstId + "/applications" + query)});
+          request.responseType = "json";
+          request.addEventListener("load", () => resolve(request.status));
+          request.send();
+        })`,
+        awaitPromise: true, returnByValue: true,
+      })).result.value;
+      assert.equal(await submitGlints("?failed"), 422);
+      assert.equal(await submitGlints("?mismatch"), 200);
+      await delay(250);
+      assert.equal((await fromRecommended()).length, 0);
+      assert.equal(await submitGlints(), 200);
+      const [recommendedCapture] = await until(async () => {
+        const rows = await fromRecommended();
+        return rows.length === 1 && rows[0].externalId === glintsFirstId && rows;
+      }).catch((error) => { throw new Error("Glints Auto Capture missed the submitted job when the recommendation preview changed", { cause: error }); });
+      assert.equal(recommendedCapture.jobTitle, "Operations Assistant");
+      assert.equal(recommendedCapture.companyName, "First Company");
+      assert.match(recommendedCapture.location, /^Tangerang(?:, Banten)?$/);
+      assert.equal(recommendedCapture.employmentType, "Contract");
+      assert.equal(recommendedCapture.status, "APPLIED");
+      assert.equal(recommendedCapture.appliedAt, "2026-12-08T03:28:00.000Z");
+      console.log("Chrome Glints captured the confirmed For You job without a visible job link after the preview changed.");
+      const glintsModalId = "b1000000-0000-4000-8000-000000000003";
+      await openFixture("https://glints.com/id/opportunities/jobs/capture-fixture/" + glintsModalId);
+      await site.call("Runtime.evaluate", {
+        expression: "document.querySelector('#apply').onclick = null; document.querySelector('#apply').textContent = 'LAMAR'",
+      });
+      await clickFixture("#apply");
+      const capturedFromModal = async () => (await expectOk("read")).applications.filter(({ externalId }) => externalId === glintsModalId);
+      assert.equal((await capturedFromModal()).length, 0);
+      await site.call("Runtime.evaluate", {
+        expression: `document.querySelector('main').insertAdjacentHTML('beforeend',
+          '<div id="glints-modal" hidden><div><img alt=""><p>Selamat, lamaran kamu sebagai <strong>Capture fixture</strong> di <strong>Fixture Company</strong> berhasil terkirim.</p>' +
+          '<section>' + 'Informasi tambahan dari Glints. '.repeat(12) + '</section></div></div>')`,
+      });
+      assert.equal((await capturedFromModal()).length, 0);
+      await site.call("Runtime.evaluate", { expression: "document.querySelector('#glints-modal').hidden = false" });
+      const [modalApplication] = await until(async () => {
+        const rows = await capturedFromModal();
+        return rows.length === 1 && rows;
+      }).catch((error) => { throw new Error("Glints missed the Indonesian application confirmation modal", { cause: error }); });
+      assert.equal(modalApplication.status, "APPLIED");
+      assert.equal(modalApplication.jobTitle, "Capture fixture");
+      await openFixture("https://glints.com/id/opportunities/jobs/recommended");
+      const draftTarget = await browser.call("Target.createTarget", {
+        url: new URL("capture-panel.html?tabId=" + recommendedTab, dashboard.url).href, background: true,
+      });
+      const draftPage = await until(async () => (await fetch(restartedBase + "/json").then((response) => response.json()))
+        .find(({ id }) => id === draftTarget.targetId));
+      const glintsPanel = await connect(draftPage.webSocketDebuggerUrl);
+      const glintsDraft = async () => (await glintsPanel.call("Runtime.evaluate", {
+        expression: "document.querySelector('#source-title')?.textContent === 'Job details found' && " +
+          "Object.fromEntries(new FormData(document.querySelector('form')))", returnByValue: true,
+      })).result?.value;
+      try {
+        const first = await until(glintsDraft);
+        assert.equal(first.jobTitle, "Operations Assistant");
+        assert.equal(first.companyName, "First Company");
+        assert.equal(first.location, "Tangerang, Banten");
+        assert.match(first.employmentType, /kontrak|contract/i);
+        assert.equal(first.salary, "");
+        assert.match(first.jobUrl, new RegExp(glintsFirstId + "$"));
+        await site.call("Runtime.evaluate", {
+          expression: "document.querySelector('aside').remove(); document.querySelector('#selected-job h2').textContent = 'Fullstack Developer';" +
+            "document.querySelector('#selected-job a').href = '/id/companies/second'; document.querySelector('#selected-job a').textContent = 'Second Company';",
+        });
+        await until(async () => (await site.call("Runtime.evaluate", {
+          expression: "document.body.dataset.loaded === 'yes'", returnByValue: true,
+        })).result.value);
+        await glintsPanel.call("Runtime.evaluate", { expression: "document.querySelector('#refresh').click()" });
+        const second = await until(async () => {
+          const values = await glintsDraft();
+          return values?.jobUrl?.endsWith(glintsSecondId) && values;
+        });
+        assert.equal(second.jobTitle, "Fullstack Developer");
+        assert.equal(second.companyName, "Second Company");
+        assert.equal(second.location, "Bekasi, Jawa Barat");
+        assert.equal(second.employmentType, "Contract");
+        assert.equal(second.salary, "");
+        await site.call("Runtime.evaluate", {
+          expression: "document.querySelector('#selected-job h2').textContent = 'Another job';",
+        });
+        await glintsPanel.call("Runtime.evaluate", { expression: "document.querySelector('#refresh').click()" });
+        const unknown = await until(async () => {
+          const values = await glintsDraft();
+          return values?.jobTitle === "Another job" && values;
+        });
+        assert.equal(unknown.jobUrl, "");
+        assert.equal(unknown.location, "");
+        assert.equal(unknown.employmentType, "");
+      } finally {
+        glintsPanel.close();
+        await browser.call("Target.closeTarget", { targetId: draftTarget.targetId });
+      }
+      console.log("Chrome Glints capture read the selected recommendation and refreshed after changing jobs.");
+      await openFixture("https://glints.com/id/opportunities/jobs/recommended");
+      await site.call("Runtime.evaluate", {
+        expression: `(() => {
+          const header = document.querySelector('#selected-job header');
+          header.querySelector('h2').textContent = 'Fullstack Developer';
+          header.querySelector('a').textContent = 'Second Company';
+          header.querySelector('button').onclick = () => window.open('about:blank', '_blank', 'noopener');
+        })()`,
+      });
+      const beforeGlintsApply = new Set((await browser.call("Target.getTargets")).targetInfos.map(({ targetId }) => targetId));
+      await clickFixture("#selected-job button");
+      const glintsForm = await until(async () => (await fetch(restartedBase + "/json").then((response) => response.json()))
+        .find(({ id, type, url }) => type === "page" && url === "about:blank" && !beforeGlintsApply.has(id)));
+      const glintsFormSite = await connect(glintsForm.webSocketDebuggerUrl);
+      try {
+        await glintsFormSite.call("Fetch.enable", { patterns: [{ urlPattern: "https://glints.com/*" }] });
+        glintsFormSite.on("Fetch.requestPaused", ({ requestId }) => {
+          void glintsFormSite.call("Fetch.fulfillRequest", { requestId, responseCode: 200,
+            body: Buffer.from('<!doctype html><main><h1>Glints application form</h1><div id="result"></div></main>').toString("base64"),
+            responseHeaders: [{ name: "Content-Type", value: "text/html" }],
+          });
+        });
+        await glintsFormSite.call("Page.navigate", { url: "https://glints.com/id/jobs/" + glintsSecondId + "/apply" });
+        await until(async () => (await glintsFormSite.call("Runtime.evaluate", {
+          expression: "document.readyState === 'complete' && Boolean(document.querySelector('#result'))", returnByValue: true,
+        })).result.value);
+        const captured = async () => (await expectOk("read")).applications.filter(({ externalId }) => externalId === glintsSecondId);
+        assert.equal((await captured()).length, 0);
+        await glintsFormSite.call("Runtime.evaluate", {
+          expression: "document.querySelector('#result').innerHTML = '<div role=\"status\">Lamaranmu berhasil dikirim!</div>'",
+        });
+        const [application] = await until(async () => {
+          const rows = await captured();
+          return rows.length === 1 && rows;
+        }).catch((error) => { throw new Error("Glints Auto Capture lost the job when the apply form opened in a new tab", { cause: error }); });
+        assert.equal(application.jobTitle, "Fullstack Developer");
+        assert.equal(application.companyName, "Second Company");
+        assert.equal(application.status, "APPLIED");
+      } finally {
+        glintsFormSite.close();
+        await browser.call("Target.closeTarget", { targetId: glintsForm.id });
+      }
+      console.log("Chrome Glints automatic capture preserved the selected job across a new apply tab.");
+      const fallbackId = "b1000000-0000-4000-8000-000000000006";
+      const fallbackApplicationId = "b1000000-0000-4000-8000-000000000007";
+      await openFixture("https://glints.com/id/opportunities/jobs/recommended");
+      const { sessionId: glintsWorkerSession } = await browser.call("Target.attachToTarget", { targetId: worker.targetId, flatten: true });
+      try {
+        await browser.call("Runtime.evaluate", {
+          expression: `(() => {
+            const original = globalThis.fetch;
+            const row = {
+              id: "${fallbackApplicationId}", createdAt: new Date().toISOString(), status: "NEW",
+              job: { id: "${fallbackId}", title: "Data Annotator di Jakarta", type: "CONTRACTOR",
+                company: { name: "Fixture ISG" }, location: { level: 3, name: "Jakarta Pusat" } },
+            };
+            globalThis.restoreGlintsFallbackFetch = () => { globalThis.fetch = original; };
+            globalThis.fetch = async (url, options) => {
+              const path = new URL(url).pathname;
+              if (path === "/api/me/applications") return Response.json({ count: 2, data: [
+                { ...row, id: "b1000000-0000-4000-8000-000000000008", createdAt: "2020-01-01T00:00:00Z",
+                  job: { ...row.job, id: "b1000000-0000-4000-8000-000000000009" } },
+                { ...row, job: { ...row.job, company: undefined, CompanyId: "b1000000-0000-4000-8000-000000000010" } },
+              ] });
+              if (path === "/api/me/applications/" + row.id) return Response.json({ data: row });
+              if (path === "/api/companies") return Response.json({ data: [
+                { id: "b1000000-0000-4000-8000-000000000010", name: "Fixture ISG" },
+              ] });
+              return original(url, options);
+            };
+          })()`,
+        }, glintsWorkerSession);
+        await site.call("Runtime.evaluate", {
+          expression: `document.querySelector('main').insertAdjacentHTML('beforeend',
+            '<div role="dialog"><div>Selamat, lamaran kamu sebagai <strong>Data Annotator di Jakarta</strong>' +
+            ' di <strong>Fixture ISG</strong> berhasil terkirim.</div><p>Informasi tambahan.</p></div>')`,
+        });
+        const fallback = await until(async () => (await expectOk("read")).applications.find(({ jobUrl }) => jobUrl.endsWith(fallbackId)))
+          .catch((error) => { throw new Error("Glints did not capture the confirmed For You job from recent history", { cause: error }); });
+        assert.equal(fallback.jobTitle, "Data Annotator di Jakarta");
+        assert.equal(fallback.companyName, "Fixture ISG");
+        assert.equal(fallback.employmentType, "Contract");
+        assert.equal(fallback.status, "APPLIED");
+        console.log("Chrome Glints For You matched the personalized modal to the recent application without a POST signal.");
+      } finally {
+        await browser.call("Runtime.evaluate", { expression: "globalThis.restoreGlintsFallbackFetch?.()" }, glintsWorkerSession);
+        await browser.call("Target.detachFromTarget", { sessionId: glintsWorkerSession });
+      }
       const linkedinTracker = await openFixture("https://www.linkedin.com/jobs-tracker/?stage=clicked_apply");
       const linkedinEntries = async () => (await expectOk("read")).applications.filter(({ platform, externalId }) =>
         platform === "LinkedIn" && externalId === "678");

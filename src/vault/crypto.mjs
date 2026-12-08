@@ -41,6 +41,13 @@ export function requirePassphrase(value) {
   return value;
 }
 
+export function requireVaultPassword(value) {
+  if (typeof value !== "string" || value.length < 8 || value.length > 256) {
+    throw new Error("Use a password between 8 and 256 characters.");
+  }
+  return value;
+}
+
 export function newDataKey() {
   return random(32);
 }

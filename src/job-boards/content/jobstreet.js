@@ -1,10 +1,13 @@
-﻿(() => {
+import { readJobPage as applyTrackReadJobPage } from "../capture.mjs";
+
+(() => {
   const postingId = () => location.pathname.match(/^\/(?:id\/)?job\/(\d+)\/?$/)?.[1];
-  const formId = () => location.pathname.match(/^\/(?:id\/)?job\/(\d+)\/apply\/?$/)?.[1];
+  const formId = () => location.pathname.match(/^\/(?:id\/)?job\/(\d+)\/apply(?:\/|$)/)?.[1];
   const success = /^(?:(?:your )?application (?:has been |was )?(?:successfully )?(?:submitted|sent)|you(?: have|'ve) (?:successfully )?applied|successfully applied|thanks? (?:you )?for applying|lamaran(?: kamu| anda|mu)? (?:(?:telah|sudah) )?(?:berhasil )?(?:dikirim(?:kan)?|terkirim)|berhasil melamar)(?: (?:to|ke) .+)?[.!]?$/i;
   let pending;
   let details;
   let checking = false;
+  let armedHere;
   const message = (type, details) => chrome.runtime.sendMessage({ type, ...details }).catch(() => undefined);
   const loaded = message("APPLYTRACK_FLOW_READ").then(({ payload } = {}) => {
     if (payload?.expiresAt > Date.now()) pending ??= payload;
@@ -23,7 +26,7 @@
   }
 
   function markAttempt() {
-    const id = formId() || postingId();
+    const id = formId() || postingId() || armedHere;
     if (!id) return;
     const mark = () => {
       if (pending?.jobUrl.endsWith("/" + id) && !pending.attempted) arm({ ...pending, attempted: true });
@@ -42,16 +45,20 @@
     }
     if (control?.getAttribute("data-automation") !== "job-detail-apply" &&
       !/^(?:lamar(?: sekarang| pekerjaan ini| cepat)?|lamaran cepat|kirim lamaran|quick apply|apply(?: now| for this job)?)$/i.test(label)) return;
-    const id = postingId();
-    if (!id || successVisible() || (control instanceof HTMLAnchorElement && control.origin !== location.origin)) return;
-    const snapshot = scrapePage();
-    if (snapshot.jobTitle && snapshot.companyName) arm({
+    if (successVisible() || (control instanceof HTMLAnchorElement && control.origin !== location.origin)) return;
+    const formTarget = control instanceof HTMLAnchorElement
+      ? control.pathname.match(/^\/(?:id\/)?job\/(\d+)\/apply(?:\/|$)/)?.[1] : undefined;
+    const snapshot = applyTrackReadJobPage();
+    const snapshotId = snapshot.jobUrl?.match(/\/job\/(\d+)(?:[/?#]|$)/)?.[1];
+    const id = postingId() || snapshotId || formTarget;
+    if (!id || (formTarget && formTarget !== id) || !snapshot.jobTitle || !snapshot.companyName) return;
+    armedHere = id;
+    arm({
       ...snapshot, jobUrl: "https://id.jobstreet.com/id/job/" + id,
-      employmentType: (details?.jobId === id && details.employmentType) ||
-        firstText(["[data-automation='job-detail-work-type']"]) || snapshot.employmentType,
+      employmentType: (details?.jobId === id && details.employmentType) || snapshot.employmentType,
       salary: details?.jobId === id && details.salary || snapshot.salary,
       location: details?.jobId === id && details.location || snapshot.location,
-      attempted: false, expiresAt: Date.now() + 30 * 60_000,
+      attempted: false, handoff: true, expiresAt: Date.now() + 30 * 60_000,
     });
   }, true);
   document.addEventListener("submit", (event) => { if (event.isTrusted) markAttempt(); }, true);
@@ -63,7 +70,8 @@
     const current = pending?.expiresAt > Date.now() ? pending : undefined;
     const id = formId() || postingId();
     if (!confirmedId && (!current?.attempted || !successVisible() || (id && !current.jobUrl.endsWith("/" + id)))) return;
-    const snapshot = confirmedId && current?.jobUrl !== url ? { ...scrapePage(), jobUrl: url } : current;
+    const snapshot = confirmedId && current?.jobUrl !== url
+      ? (formId() === confirmedId ? { ...globalThis.applyTrackJobStreetFormDetails(), jobUrl: url } : undefined) : current;
     if (!snapshot?.jobTitle || !snapshot.companyName) return;
     checking = true;
     pending = undefined;

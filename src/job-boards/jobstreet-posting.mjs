@@ -2,6 +2,12 @@ import { postingId } from "./platforms.mjs";
 
 const clean = (value, max = 100) => typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, max) : "";
 
+export function jobStreetSalaryLabel(value) {
+  const label = clean(value);
+  return /^(?:gaji (?:tidak ditampilkan|dirahasiakan)|salary (?:not (?:shown|disclosed|specified)|undisclosed))[.!]?$/i.test(label)
+    ? "" : label;
+}
+
 export function readJobStreetPostingDetails(html, expectedId) {
   const state = /window\.SEEK_REDUX_DATA\s*=\s*(\{[\s\S]*?\})\s*;\s*(?=window\.|<\/script>)/.exec(html);
   if (!state) return {};
@@ -9,8 +15,18 @@ export function readJobStreetPostingDetails(html, expectedId) {
     const job = JSON.parse(state[1])?.jobdetails?.result?.job;
     if (String(job?.id) !== expectedId) return {};
     return {
-      employmentType: clean(job.workTypes?.label), salary: clean(job.salary?.label), location: clean(job.location?.label, 200),
+      employmentType: clean(job.workTypes?.label), salary: jobStreetSalaryLabel(job.salary?.label), location: clean(job.location?.label, 200),
     };
+  } catch {
+    return {};
+  }
+}
+
+export async function loadJobStreetPostingDetails(id, fetchPosting = fetch, signal = AbortSignal.timeout(8_000)) {
+  if (typeof id !== "string" || !/^\d{1,24}$/.test(id)) return {};
+  try {
+    const response = await fetchPosting("https://id.jobstreet.com/id/job/" + id, { signal, redirect: "error" });
+    return response.ok ? readJobStreetPostingDetails(await response.text(), id) : {};
   } catch {
     return {};
   }
@@ -25,7 +41,7 @@ export async function enrichJobStreetRows(jobs, applications, fetchPosting = fet
     if (row?.isExternal !== false || typeof job?.id !== "string" || !/^\d{1,24}$/.test(job.id)) continue;
     const saved = existing.get(job.id);
     const hasType = clean(job.workTypes?.label) || saved?.employmentType;
-    const hasSalary = clean(job.salary?.label) || saved?.salary;
+    const hasSalary = jobStreetSalaryLabel(job.salary?.label) || saved?.salary;
     const hasLocation = clean(job.location?.label, 200) || saved?.location;
     if (!hasType || !hasSalary || !hasLocation) pending.add(job.id);
   }
@@ -36,14 +52,8 @@ export async function enrichJobStreetRows(jobs, applications, fetchPosting = fet
   await Promise.all(Array.from({ length: Math.min(pending.size, 4) }, async () => {
     for (const id of queue) {
       if (signal.aborted) return;
-      try {
-        const response = await fetchPosting("https://id.jobstreet.com/id/job/" + id, { signal, redirect: "error" });
-        if (!response.ok) continue;
-        const fields = readJobStreetPostingDetails(await response.text(), id);
-        if (fields.employmentType || fields.salary || fields.location) details.set(id, fields);
-      } catch {
-        // Keep importing the application list when a posting is unavailable.
-      }
+      const fields = await loadJobStreetPostingDetails(id, fetchPosting, signal);
+      if (fields.employmentType || fields.salary || fields.location) details.set(id, fields);
     }
   }));
 
@@ -56,7 +66,7 @@ export async function enrichJobStreetRows(jobs, applications, fetchPosting = fet
       job: {
         ...job,
         workTypes: clean(job.workTypes?.label) || !fields.employmentType ? job.workTypes : { label: fields.employmentType },
-        salary: clean(job.salary?.label) || !fields.salary ? job.salary : { label: fields.salary },
+        salary: jobStreetSalaryLabel(job.salary?.label) || !fields.salary ? job.salary : { label: fields.salary },
         location: clean(job.location?.label, 200) || !fields.location ? job.location : { label: fields.location },
       },
     };

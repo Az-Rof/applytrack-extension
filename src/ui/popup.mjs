@@ -69,7 +69,11 @@ async function render() {
   $("tabDot").classList.toggle("ready", Boolean(platform));
   $("sync").disabled = !unlocked || !platform;
   $("sync").textContent = platform ? "Sync " + platform : "Sync applications";
-  $("capture").disabled = !unlocked;
+  $("capture").disabled = true;
+  if (unlocked && Number.isInteger(tab?.id)) {
+    await chrome.sidePanel.setOptions({ tabId: tab.id, path: "capture-panel.html?tabId=" + tab.id, enabled: true });
+    $("capture").disabled = false;
+  }
   $("autoCaptureToggle").disabled = !unlocked || !platform;
 
   const list = $("activity");
@@ -115,6 +119,13 @@ bind("options", "click", () => dashboard("dashboard.html#/settings"));
 bind("open", "click", () => dashboard());
 bind("setup", "click", () => dashboard("vault.html"));
 bind("recover", "click", () => dashboard("vault.html?recover"));
+function showLoginPassword(visible) {
+  $("authPassword").type = visible ? "text" : "password";
+  const toggle = $("authPasswordToggle");
+  toggle.setAttribute("aria-label", visible ? "Hide local password" : "Show local password");
+  toggle.setAttribute("aria-pressed", String(visible));
+}
+bind("authPasswordToggle", "click", () => showLoginPassword($("authPassword").type === "password"));
 bind("authLogout", "click", async () => {
   await request("lock");
   await render();
@@ -124,6 +135,7 @@ bind("passwordForm", "submit", async (event) => {
   event.preventDefault();
   await request("unlock", { password: $("authPassword").value });
   $("authPassword").value = "";
+  showLoginPassword(false);
   await render();
   status("ApplyTrack is unlocked.", "ok");
 });
@@ -163,21 +175,8 @@ bind("sync", "click", async () => {
 bind("capture", "click", async () => {
   $("capture").disabled = true;
   try {
-    const app = await request("capture");
-    if (!app?.jobTitle || !app?.companyName) {
-      await dashboard("dashboard.html#/applications/new");
-      return;
-    }
-    if (app.platform === "JobStreet") {
-      const confirmation = $("confirmJobStreet");
-      confirmation.returnValue = "cancel";
-      const result = new Promise((resolve) => confirmation.addEventListener("close", () => resolve(confirmation.returnValue), { once: true }));
-      confirmation.showModal();
-      if (await result !== "applied") return;
-    }
-    const saved = await request("save-application", { ...app, appliedAt: new Date().toISOString(), status: "APPLIED", source: "EXTENSION" });
-    await render();
-    status(saved.duplicate ? "Already tracked." : "Application captured.", "ok");
+    await chrome.sidePanel.open({ tabId: tab.id });
+    window.close();
   } finally {
     $("capture").disabled = !unlocked;
   }
