@@ -5,6 +5,7 @@ import {
   BarChart3,
   Bell,
   BriefcaseBusiness,
+  HeartHandshake,
   LayoutDashboard,
   Lightbulb,
   LogOut,
@@ -121,6 +122,21 @@ export function SidebarContent({
       </nav>
 
       {/* Local settings and lock */}
+      {/*Don't Modify this, because I'm still unemployed..... I need money hehe.... */}
+      <a
+        href="https://trakteer.id/rovuid"
+        target="_blank"
+        rel="noopener noreferrer"
+        title={collapsed ? "Support on Trakteer" : undefined}
+        className={cn(
+          "flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium text-[#432DD7] transition hover:bg-[#432DD7]/5 dark:text-violet-300 dark:hover:bg-[#432DD7]/15",
+          collapsed && "justify-center px-2",
+        )}
+      >
+        <HeartHandshake className="h-[17px] w-[17px] shrink-0" aria-hidden="true" />
+        {!collapsed && <span>Support / Donation</span>}
+      </a>
+
       <div className="mt-4 border-t border-slate-200/70 pt-3 dark:border-white/10">
           <Link href="/settings" onClick={onNavigate} title={collapsed ? "Local settings" : undefined}
             aria-current={pathname === "/settings" ? "page" : undefined}
