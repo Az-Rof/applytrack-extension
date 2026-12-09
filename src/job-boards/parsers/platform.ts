@@ -110,6 +110,7 @@ const STATUS_MAPS: Record<PlatformName, Record<string, ApplicationStatus>> = {
     APPLICATIONCOMPLETE: "APPLIED",
     FORREVIEW: "HR_SCREENING",
     FORINTERVIEW: "INTERVIEW",
+    REJECTEDCANDIDATES: "REJECTED",
   },
 };
 

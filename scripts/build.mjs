@@ -19,7 +19,8 @@ try {
   const manifest = JSON.parse(await readFile(join(source, "manifest.json"), "utf8"));
   const target = "chrome" + manifest.minimum_chrome_version;
   const { version } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
-  if (manifest.version !== version) throw new Error("Manifest and package versions must match.");
+  const chromeVersion = version.replace(/^(\d+\.\d+\.\d+)-(\d+)$/, "$1.$2");
+  if (manifest.version !== chromeVersion) throw new Error("Manifest and package versions must match.");
 
   await Promise.all([
     copy("manifest.json"),
