@@ -1,6 +1,7 @@
 ﻿import type { Application, ApplicationRecord, ApplicationSortField, SortDirection } from "@/applications/types";
 import { progressPercent, type ApplicationStatus, type AutoStatusTarget } from "@/applications/status";
 import type { InsightReport } from "@/analytics/insight-rules";
+import { boards } from "@/job-boards/platforms.mjs";
 
 export type { ApplicationSortField, SortDirection } from "@/applications/types";
 
@@ -59,13 +60,23 @@ type Filters = {
   take?: number;
 };
 
+const normalizePlatform = (platform: string) => platform.trim().replace(/\s+/g, " ").toLowerCase();
+const recognizedPlatforms = new Set(Object.keys(boards).map(normalizePlatform));
+
+function matchesPlatformFilter(itemPlatform: string, filterPlatform?: string) {
+  if (!filterPlatform) return true;
+  const platform = normalizePlatform(itemPlatform);
+  if (normalizePlatform(filterPlatform) === "others") return !recognizedPlatforms.has(platform);
+  return platform === normalizePlatform(filterPlatform);
+}
+
 export async function listApplications(filters: Filters = {}) {
   const { applications } = await readData();
   const q = filters.q?.trim().toLowerCase();
   const from = filters.from ? Date.parse(filters.from + "T00:00:00") : NaN;
   const to = filters.to ? Date.parse(filters.to + "T23:59:59.999") : NaN;
   const rows = applications.filter((item) =>
-    !item.archived && (!filters.platform || filters.platform === item.platform) &&
+    !item.archived && matchesPlatformFilter(item.platform, filters.platform) &&
     (!filters.status || filters.status === item.status) &&
     (!q || [item.jobTitle, item.companyName, item.location]
       .some((value) => value?.toLowerCase().includes(q))) &&
