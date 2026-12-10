@@ -29,6 +29,7 @@
         cleared ? "APPLIED" : reported?.status;
       return [{
         jobKey: row.jobKey.toLowerCase(),
+        ...(typeof row.jobExpired === "boolean" ? { jobClosed: row.jobExpired } : {}),
         jobUrl: typeof row.jobUrl === "string" ? row.jobUrl.slice(0, 1000) : "",
         status: typeof status === "string" ? status.slice(0, 50) : "",
         explicitReset,

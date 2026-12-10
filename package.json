@@ -1,6 +1,6 @@
 {
   "name": "applytrack-extension",
-  "version": "1.3.5-2",
+  "version": "1.3.5-3",
   "private": true,
   "type": "module",
   "description": "Local Chrome extension for tracking job applications",

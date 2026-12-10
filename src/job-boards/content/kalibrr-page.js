@@ -35,7 +35,15 @@
         salaryCurrency: clean(posting.salary_currency),
         salaryInterval: clean(posting.salary_interval),
         salaryShown: posting.salary_shown === true,
-        ...(typeof posting.active === "boolean" ? { jobClosed: !posting.active } : {}),
+        ...(() => {
+          const endTime = Date.parse(posting.application_end_date);
+          const deadlinePassed = Number.isFinite(endTime) && endTime < Date.now();
+          const closed = posting.active === false || deadlinePassed;
+          return {
+            ...(typeof posting.active === "boolean" || deadlinePassed ? { jobClosed: closed } : {}),
+            ...(closed && deadlinePassed ? { jobClosedAt: new Date(endTime).toISOString() } : {}),
+          };
+        })(),
       },
     }, location.origin);
   }

@@ -42,6 +42,7 @@
     return {
       jobKey: row.jobKey,
       jobUrl: row.jobUrl,
+      ...(typeof row.jobClosed === "boolean" ? { jobClosed: row.jobClosed } : {}),
       explicitReset: row.explicitReset === true,
       ...(row.explicitReset === true && Number.isFinite(row.timestamp) && row.timestamp > 0
         ? { confirmedAt: row.timestamp } : {}),
@@ -155,6 +156,10 @@
     if (event.data?.type !== "applytrack:indeed-myjobs" || !Array.isArray(event.data.jobs)) return;
     const rows = event.data.jobs.filter((row) => typeof row?.jobKey === "string" &&
       jobKeyPattern.test(row.jobKey) && typeof row.status === "string");
+    for (const row of rows) {
+      const confirmed = confirmedUpdates.get(row.jobKey);
+      if (confirmed && typeof row.jobClosed === "boolean") confirmed.jobClosed = row.jobClosed;
+    }
     const previous = new Map((listSnapshot?.pathname === location.pathname ? listSnapshot.rows : [])
       .map((row) => [row.jobKey, statusFor(row)]));
     listSnapshot = { pathname: location.pathname, rows };

@@ -2,6 +2,15 @@
 
 This file records user-facing changes to ApplyTrack Local. Ready-to-install ZIP packages are available on [GitHub Releases](https://github.com/Az-Rof/applytrack-extension/releases).
 
+## [1.3.5.3](https://github.com/Az-Rof/applytrack-extension/releases/tag/v1.3.5.3)
+
+### Fixed
+
+- Indeed sync now shows the **Closed** label when My Jobs reports that the job listing has expired.
+- Kalibrr sync now shows the **Closed** label after a job's application deadline has passed, even if the listing is still marked active.
+
+Run **Sync Indeed** or **Sync Kalibrr** after upgrading to refresh the **Closed** labels on existing entries. The label describes the listing and is separate from the application status.
+
 ## [1.3.5.2](https://github.com/Az-Rof/applytrack-extension/releases/tag/v1.3.5.2)
 
 ### Fixed

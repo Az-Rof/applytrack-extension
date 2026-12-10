@@ -299,6 +299,15 @@ async function readKalibrrApplications(enrichDetails = false) {
 
   if (!Array.isArray(rows)) return { error: "Kalibrr did not return an applications list. Sign in and try again." };
   const text = (value, max = 200) => typeof value === "string" ? value.trim().slice(0, max) : "";
+  const lifecycle = (job) => {
+    const endTime = Date.parse(job?.application_end_date);
+    const deadlinePassed = Number.isFinite(endTime) && endTime < Date.now();
+    const closed = job?.active === false || deadlinePassed;
+    return {
+      ...(typeof job?.active === "boolean" || deadlinePassed ? { jobClosed: closed } : {}),
+      ...(closed && deadlinePassed ? { jobClosedAt: new Date(endTime).toISOString() } : {}),
+    };
+  };
   const metadata = (job) => ({
     location: text(job.google_location?.formatted_address) || text(job.google_location?.raw_string),
     tenure: text(job.tenure, 100),
@@ -324,7 +333,7 @@ async function readKalibrrApplications(enrichDetails = false) {
       appliedAt: new Date(appliedAt).toISOString(),
       platformStatus: text(row.state_category?.name, 100) || "Application Complete",
       ...metadata(job),
-      ...(typeof job.active === "boolean" ? { jobClosed: !job.active } : {}),
+      ...lifecycle(job),
     };
     jobs.set(id, candidate);
   }
@@ -344,6 +353,10 @@ async function readKalibrrApplications(enrichDetails = false) {
           if (String(job?.id) === candidate.id) {
             const details = metadata(job);
             Object.assign(candidate, details, { location: details.location || candidate.location });
+            const detailLifecycle = lifecycle(job);
+            if (candidate.jobClosed === undefined || detailLifecycle.jobClosed === true) {
+              Object.assign(candidate, detailLifecycle);
+            }
           }
         } catch {
           // The main list remains usable if job details are unavailable.

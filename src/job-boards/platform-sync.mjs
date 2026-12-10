@@ -98,6 +98,7 @@ export function sourceRows(platform, payload, trigger) {
         jobTitle: job.jobTitle, companyName: job.companyName, location: job.location, externalId: String(job.id), appliedAt: job.appliedAt,
         jobUrl: "https://www.kalibrr.id/c/" + encodeURIComponent(job.companyCode) + "/jobs/" + job.id + "/" + encodeURIComponent(job.slug),
         jobClosed: typeof job.jobClosed === "boolean" ? job.jobClosed : undefined,
+        jobClosedAt: date(job.jobClosedAt),
         employmentType: job.tenure, salary: kalibrrSalary(job),
         status: mapPlatformStatus(platform, text(job.platformStatus, 100)),
       }];
@@ -110,6 +111,7 @@ export function sourceRows(platform, payload, trigger) {
     return [{
       jobTitle: job.jobTitle, companyName: job.companyName, location: job.location, appliedAt: job.appliedAt,
       employmentType: job.employmentType, salary: job.salary,
+      jobClosed: typeof job.jobClosed === "boolean" ? job.jobClosed : undefined,
       status: job.status, explicitReset: job.explicitReset === true, observedAt: date(job.confirmedAt),
       externalId: id, jobUrl: id ? "https://www.indeed.com/viewjob?jk=" + id : "",
       doNotCreate: job.importMissing !== true || !id,
