@@ -14,6 +14,15 @@ const date = (value) => {
   return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : undefined;
 };
 
+export function normalizeGlintsCapturedSalary(value) {
+  const match = String(value ?? "").match(/^\s*(\d+)\s*[-–]\s*(\d+)\s+IDR\s*\/\s*month\s*$/i);
+  if (!match) return value;
+  const amounts = match.slice(1).map(Number);
+  if (amounts.some((amount) => !Number.isSafeInteger(amount) || amount <= 0)) return value;
+  const format = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 0 });
+  return `IDR ${format.format(amounts[0])} – ${format.format(amounts[1])} / month`;
+}
+
 function kalibrrSalary(job) {
   if (job.salaryShown !== true || !/^[A-Z]{3}$/.test(job.salaryCurrency)) return "";
   const values = [job.baseSalary, job.maximumSalary].filter((value) => Number.isFinite(value) && value > 0);
@@ -52,6 +61,7 @@ export function sourceRows(platform, payload, trigger) {
   if (trigger === "capture") {
     return [{
       ...payload,
+      ...(platform === "Glints" ? { salary: normalizeGlintsCapturedSalary(payload?.salary) } : {}),
       status: platform === "LinkedIn" && payload?.clickedApply === true ? "CLICKED_APPLY" : "APPLIED",
       timeline: undefined, observedAt: undefined, explicitReset: false,
       jobClosed: undefined, jobFlag: undefined, externalId: undefined,

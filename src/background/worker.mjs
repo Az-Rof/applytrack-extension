@@ -10,7 +10,7 @@ import { loadIndeedCaptureDetails, loadIndeedPostingDetails } from "../job-board
 import { enrichJobStreetRows, jobStreetSalaryLabel, loadJobStreetPostingDetails } from "../job-boards/jobstreet-posting.mjs";
 import { acceptJobStreetRows, fetchBoardRows, fetchKalibrrPostingLocation } from "../job-boards/board-readers.mjs";
 import { findRecentGlintsApplication, findGlintsSubmittedApplication } from "../job-boards/readers.mjs";
-import { applyPlatformRows } from "../job-boards/platform-sync.mjs";
+import { applyPlatformRows, normalizeGlintsCapturedSalary } from "../job-boards/platform-sync.mjs";
 import { boards, indeedMyJobs, linkedInStage, platformForUrl, postingId, reconcileScripts } from "../job-boards/platforms.mjs";
 
 const SESSION = "vaultSession";
@@ -71,6 +71,9 @@ async function openData(record) {
   for (const application of data.applications) {
     if (application.platform === "Glints" && /^contractor$/i.test(application.employmentType ?? "")) {
       application.employmentType = "Contract";
+    }
+    if (application.platform === "Glints" && application.source === "EXTENSION") {
+      application.salary = normalizeGlintsCapturedSalary(application.salary);
     }
   }
   return { key, data };
