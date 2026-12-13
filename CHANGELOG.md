@@ -2,16 +2,11 @@
 
 This file records user-facing changes to ApplyTrack Local. Ready-to-install ZIP packages are available on [GitHub Releases](https://github.com/Az-Rof/applytrack-extension/releases).
 
-## Unreleased
-
-### Fixed
-
-- Glints Auto Capture now formats IDR salary amounts consistently with Sync, including recognizable amounts from older captures.
-
 ## [1.3.5.3](https://github.com/Az-Rof/applytrack-extension/releases/tag/v1.3.5.3)
 
 ### Fixed
 
+- Glints Auto Capture now formats IDR salary amounts consistently with Sync, including recognizable amounts from older captures.
 - Indeed sync now shows the **Closed** label when My Jobs reports that the job listing has expired.
 - Kalibrr sync now shows the **Closed** label after a job's application deadline has passed, even if the listing is still marked active.
 
