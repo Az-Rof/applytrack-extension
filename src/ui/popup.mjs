@@ -70,9 +70,11 @@ async function render() {
   $("sync").disabled = !unlocked || !platform;
   $("sync").textContent = platform ? "Sync " + platform : "Sync applications";
   $("capture").disabled = true;
+  $("aiReview").disabled = true;
   if (unlocked && Number.isInteger(tab?.id)) {
     await chrome.sidePanel.setOptions({ tabId: tab.id, path: "capture-panel.html?tabId=" + tab.id, enabled: true });
     $("capture").disabled = false;
+    $("aiReview").disabled = false;
   }
   $("autoCaptureToggle").disabled = !unlocked || !platform;
 
@@ -175,10 +177,21 @@ bind("sync", "click", async () => {
 bind("capture", "click", async () => {
   $("capture").disabled = true;
   try {
+    void chrome.sidePanel.setOptions({ tabId: tab.id, path: "capture-panel.html?tabId=" + tab.id, enabled: true });
     await chrome.sidePanel.open({ tabId: tab.id });
     window.close();
   } finally {
     $("capture").disabled = !unlocked;
+  }
+});
+bind("aiReview", "click", async () => {
+  $("aiReview").disabled = true;
+  try {
+    void chrome.sidePanel.setOptions({ tabId: tab.id, path: "capture-panel.html?tabId=" + tab.id + "&mode=review", enabled: true });
+    await chrome.sidePanel.open({ tabId: tab.id });
+    window.close();
+  } finally {
+    $("aiReview").disabled = !unlocked;
   }
 });
 bind("clearActivity", "click", async () => {

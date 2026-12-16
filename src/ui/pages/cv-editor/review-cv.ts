@@ -21,6 +21,8 @@ export type AiConfig = {
   model: string;
   contextTokens: number;
   hasKey: boolean;
+  cvEditorPersona: string;
+  jobReviewPersona: string;
 };
 
 export type AiConfigInput = {
@@ -28,6 +30,8 @@ export type AiConfigInput = {
   endpoint: string;
   model: string;
   apiKey?: string | null;
+  cvEditorPersona?: string;
+  jobReviewPersona?: string;
 } | { clear: true };
 
 export type CvReview = {

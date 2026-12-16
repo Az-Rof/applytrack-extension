@@ -4,7 +4,7 @@ import { build } from "esbuild";
 import { mapDraft } from "../src/ui/pages/cv-editor/import-cv.ts";
 import { changedSections, diffLineLists, diffWords, mergeDraftBySections } from "../src/ui/pages/cv-editor/cv-diff.ts";
 import { validateCvDraft } from "../src/applications/model.mjs";
-import { publicAiConfig, validateAiConfig } from "../src/background/cv-review.mjs";
+import { generateJobMatchReview, publicAiConfig, validateAiConfig } from "../src/background/cv-review.mjs";
 
 async function loadRedactReviewText() {
   const result = await build({
@@ -207,10 +207,14 @@ test("validateAiConfig supports OpenAI, Anthropic, and keyless localhost endpoin
     endpoint: "https://api.anthropic.com/v1/messages",
     model: "claude-sonnet-4-20250514",
     apiKey: "sk-ant-test-key",
+    cvEditorPersona: "Strict FAANG resume editor",
+    jobReviewPersona: "Brutally honest Indonesian tech recruiter",
   });
   assert.equal(anthropic.provider, "anthropic");
   assert.equal(anthropic.contextTokens, 128_000);
   assert.equal(publicAiConfig(anthropic).configured, true);
+  assert.equal(publicAiConfig(anthropic).cvEditorPersona, "Strict FAANG resume editor");
+  assert.equal(publicAiConfig(anthropic).jobReviewPersona, "Brutally honest Indonesian tech recruiter");
 
   const local = validateAiConfig({
     provider: "openai",
@@ -273,4 +277,16 @@ test("cv-diff computes word/line diffs and selective section merges", () => {
   const merged = mergeDraftBySections(base, patch, new Set(["summary"]));
   assert.equal(merged.summary, "New summary");
   assert.equal(merged.skills, "Python");
+});
+
+test("generateJobMatchReview rejects missing CV draft or missing AI config", async () => {
+  const signal = new AbortController().signal;
+  await assert.rejects(
+    () => generateJobMatchReview({ endpoint: "https://api.openai.com/v1/chat/completions", model: "gpt-4.1-mini" }, null, { jobTitle: "Engineer" }, signal),
+    /Simpan CV/i,
+  );
+  await assert.rejects(
+    () => generateJobMatchReview(null, { summary: "Dev" }, { jobTitle: "Engineer" }, signal),
+    /AI Endpoint/i,
+  );
 });

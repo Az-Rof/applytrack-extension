@@ -235,6 +235,88 @@
         color:var(--faint);
         font-size:10.5px;
       }
+      .tabs {
+        display:grid;
+        grid-template-columns:1fr 1fr;
+        gap:6px;
+        margin-bottom:12px;
+        padding:4px;
+        border-radius:12px;
+        background:var(--subtle);
+        border:1px solid var(--border);
+      }
+      .tab-btn {
+        padding:7px 10px;
+        border-radius:8px;
+        background:transparent;
+        color:var(--muted);
+        font-size:12px;
+        font-weight:650;
+      }
+      .tab-btn.active {
+        background:var(--surface);
+        color:var(--text);
+        box-shadow:0 1px 2px rgba(0,0,0,.06);
+      }
+      .review-card {
+        padding:14px;
+        background:var(--surface);
+        border:1px solid var(--border);
+        border-radius:14px;
+        display:grid;
+        gap:12px;
+      }
+      .verdict-row {
+        display:flex;
+        align-items:center;
+        justify-content:space-between;
+        gap:10px;
+      }
+      .verdict-badge {
+        display:inline-flex;
+        align-items:center;
+        padding:4px 10px;
+        border-radius:999px;
+        font-size:11.5px;
+        font-weight:750;
+        letter-spacing:.02em;
+      }
+      .verdict-badge.gas { background:var(--ok-bg); color:var(--ok); }
+      .verdict-badge.maybe { background:var(--warn-bg); color:var(--warn); }
+      .verdict-badge.skip { background:var(--err-bg); color:var(--err); }
+      .score-pill {
+        font-size:18px;
+        font-weight:800;
+        letter-spacing:-.02em;
+      }
+      .review-summary {
+        margin:0;
+        font-size:12.5px;
+        line-height:1.5;
+      }
+      .review-group h3 {
+        margin:0 0 6px;
+        font-size:11.5px;
+        font-weight:700;
+        text-transform:uppercase;
+        letter-spacing:.04em;
+        color:var(--muted);
+      }
+      .review-group ul {
+        margin:0;
+        padding-left:18px;
+        display:grid;
+        gap:4px;
+        font-size:12px;
+        line-height:1.45;
+      }
+      .review-group.matches h3 { color:var(--ok); }
+      .review-group.gaps h3 { color:var(--err); }
+      .review-group.tips h3 { color:var(--accent); }
+      .row-actions {
+        display:flex;
+        gap:8px;
+      }
       @media(min-width:520px) {
         .grid {
           grid-template-columns:1fr 1fr;
@@ -246,8 +328,12 @@
     </style>
   </head>
   <body>
-    <header><div class="brand"><span class="logo" aria-hidden="true">AT</span><div><h1 class="title">Capture this job</h1><p class="subtitle">Review the details before saving to ApplyTrack.</p></div></div></header>
+    <header><div class="brand"><span class="logo" aria-hidden="true">AT</span><div><h1 class="title" id="panel-title">Capture this job</h1><p class="subtitle" id="panel-subtitle">Review the details before saving to ApplyTrack.</p></div></div></header>
     <main>
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab-btn active" id="tab-capture" role="tab" aria-selected="true">Capture job</button>
+        <button type="button" class="tab-btn" id="tab-review" role="tab" aria-selected="false">AI Job Review</button>
+      </div>
       <section class="source" aria-live="polite"><p><strong id="source-title">Reading this tab…</strong><span id="source-detail">Checking the active job posting.</span></p><button class="link" id="refresh" type="button">Re-read page</button></section>
       <form id="capture-form">
         <div class="grid">
@@ -265,6 +351,33 @@
         <p id="status" class="status" role="status" aria-live="polite"></p>
         <div class="actions"><button id="save" type="submit">Save job</button></div>
       </form>
+      <section id="review-pane" class="review-card" hidden>
+        <p id="review-meta" class="review-summary" style="color:var(--muted);font-size:11.5px;">Bandingkan lowongan di tab ini dengan CV yang tersimpan di ApplyTrack.</p>
+        <p class="review-summary">Saat kamu memilih Analisis kecocokan CV, isi CV yang tersimpan, lokasi, dan detail lowongan dikirim ke endpoint AI di pengaturanmu.</p>
+        <div class="row-actions">
+          <button type="button" id="run-review">Analisis kecocokan CV</button>
+          <button type="button" id="cancel-review" class="secondary" hidden>Batal</button>
+        </div>
+        <p id="review-status" class="status" role="status" aria-live="polite"></p>
+        <div id="review-setup" class="row-actions" hidden>
+          <button type="button" id="open-ai-settings" class="secondary">Buka AI Settings</button>
+          <button type="button" id="open-cv-editor" class="secondary">Buka CV Editor</button>
+        </div>
+        <div id="review-result" hidden style="display:grid;gap:12px;">
+          <div class="verdict-row">
+            <span id="review-verdict" class="verdict-badge"></span>
+            <span id="review-score" class="score-pill"></span>
+          </div>
+          <p id="review-summary" class="review-summary"></p>
+          <div id="review-matches" class="review-group matches" hidden><h3>Cocok di sini</h3><ul></ul></div>
+          <div id="review-gaps" class="review-group gaps" hidden><h3>Kekurangan &amp; Gap Jujur</h3><ul></ul></div>
+          <div id="review-tips" class="review-group tips" hidden><h3>Saran Jika Tetap Apply</h3><ul></ul></div>
+          <div class="row-actions">
+            <button type="button" id="goto-capture" class="secondary">Simpan ke Tracker</button>
+            <button type="button" id="open-cv-editor-2" class="secondary">Edit CV</button>
+          </div>
+        </div>
+      </section>
     </main>
     <script type="module" src="ui/capture-panel.js"></script>
   </body>

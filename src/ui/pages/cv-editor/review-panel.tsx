@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import Link from "@/ui/navigation";
 import type { CvDraft } from "./page";
-import { readReviewConfig, redactReviewText, reviewCv, saveReviewConfig } from "./review-cv";
-import type { AiConfig, AiProvider, CvReview, ReviewSection, ReviewTask } from "./review-cv";
+import { readReviewConfig, redactReviewText, reviewCv } from "./review-cv";
+import type { AiConfig, CvReview, ReviewSection, ReviewTask } from "./review-cv";
 
 type Target = {
   key: string;
@@ -11,15 +12,6 @@ type Target = {
   label: string;
   original: string;
   itemId?: string;
-};
-
-const defaultEndpoints: Record<AiProvider, string> = {
-  openai: "https://openrouter.ai/api/v1/chat/completions",
-  anthropic: "https://api.anthropic.com/v1/messages",
-};
-const defaultModels: Record<AiProvider, string> = {
-  openai: "openai/gpt-4.1-mini",
-  anthropic: "claude-sonnet-4-20250514",
 };
 
 const fieldStyle = "mt-1 block w-full rounded-lg border border-slate-200 bg-white p-2 text-sm text-slate-800 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100";
@@ -81,16 +73,13 @@ export function ReviewPanel({
   const [config, setConfig] = useState<AiConfig>({
     configured: false,
     provider: "openai",
-    endpoint: defaultEndpoints.openai,
-    model: defaultModels.openai,
+    endpoint: "",
+    model: "",
     contextTokens: 128_000,
     hasKey: false,
+    cvEditorPersona: "",
+    jobReviewPersona: "",
   });
-  const [provider, setProvider] = useState<AiProvider>("openai");
-  const [endpoint, setEndpoint] = useState(defaultEndpoints.openai);
-  const [model, setModel] = useState(defaultModels.openai);
-  const [apiKey, setApiKey] = useState("");
-  const [settingsOpen, setSettingsOpen] = useState(true);
   const [configBusy, setConfigBusy] = useState(true);
 
   const [review, setReview] = useState<CvReview>();
@@ -110,12 +99,7 @@ export function ReviewPanel({
   useEffect(() => {
     let active = true;
     void readReviewConfig().then((loaded) => {
-      if (!active) return;
-      setConfig(loaded);
-      setProvider(loaded.provider);
-      setEndpoint(loaded.endpoint);
-      setModel(loaded.model);
-      setSettingsOpen(!loaded.configured);
+      if (active) setConfig(loaded);
     }).catch((cause: unknown) => {
       if (active) setError(cause instanceof Error ? cause.message : "Could not load AI settings.");
     }).finally(() => {
@@ -126,49 +110,6 @@ export function ReviewPanel({
       pending.current?.abort();
     };
   }, []);
-
-  async function saveSettings(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (configBusy || running) return;
-    setConfigBusy(true);
-    setError("");
-    try {
-      const saved = await saveReviewConfig({
-        provider,
-        endpoint: endpoint.trim(),
-        model: model.trim(),
-        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-      });
-      setConfig(saved);
-      setProvider(saved.provider);
-      setEndpoint(saved.endpoint);
-      setModel(saved.model);
-      setApiKey("");
-      if (saved.configured) setSettingsOpen(false);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not save AI settings.");
-    } finally {
-      setConfigBusy(false);
-    }
-  }
-
-  async function clearSettings() {
-    setConfigBusy(true);
-    setError("");
-    try {
-      const cleared = await saveReviewConfig({ clear: true });
-      setConfig(cleared);
-      setProvider(cleared.provider);
-      setEndpoint(cleared.endpoint);
-      setModel(cleared.model);
-      setApiKey("");
-      setSettingsOpen(true);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not clear AI settings.");
-    } finally {
-      setConfigBusy(false);
-    }
-  }
 
   function buildSectionPatch(target: Target, nextText: string): Partial<CvDraft> | null {
     if (!target.section) return null;
@@ -237,75 +178,28 @@ export function ReviewPanel({
     }
   }
 
-  const switchProvider = (next: AiProvider) => {
-    setProvider(next);
-    if (!endpoint.trim() || endpoint === defaultEndpoints[provider]) setEndpoint(defaultEndpoints[next]);
-    if (!model.trim() || model === defaultModels[provider]) setModel(defaultModels[next]);
-  };
-
   return (
     <section className="card space-y-4 p-4 sm:p-5" aria-labelledby="cv-review-title">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 id="cv-review-title" className="text-base font-bold">AI CV Editor (Review & Edit)</h2>
+          <h2 id="cv-review-title" className="text-base font-bold">AI CV Editor (Review &amp; Edit)</h2>
           <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
             {config.configured
-              ? `${config.provider === "anthropic" ? "Anthropic" : "OpenAI"}-compatible · ${config.model} · 128k context`
-              : "Configure any OpenAI- or Anthropic-compatible endpoint (128k context)."}
+              ? `${config.provider === "anthropic" ? "Anthropic" : "OpenAI"}-compatible · ${config.model} · 128k context${config.cvEditorPersona ? " · Custom persona" : ""}`
+              : "Configure your global AI provider and model in AI Settings first."}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button type="button" className={actionStyle} onClick={() => setSettingsOpen((open) => !open)}>
-            {settingsOpen ? "Hide AI settings" : "AI settings"}
-          </button>
+          <Link href="/ai-settings" className={actionStyle}>AI Settings</Link>
           <button type="button" className={actionStyle} onClick={onClose}>Close</button>
         </div>
       </header>
 
-      {settingsOpen && (
-        <form onSubmit={saveSettings} className="space-y-3 rounded-lg bg-slate-50 p-3 dark:bg-white/5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold">AI Endpoint & Model Settings</h3>
-            <span className="text-xs text-slate-500 dark:text-zinc-400">Context budget: 128k tokens · Encrypted in local vault</span>
-          </div>
-          <div className="grid gap-3 md:grid-cols-2">
-            <label className="text-xs font-medium">
-              API format
-              <select className={fieldStyle} value={provider} disabled={configBusy || running}
-                onChange={(event) => switchProvider(event.target.value as AiProvider)}>
-                <option value="openai">OpenAI-compatible (/chat/completions)</option>
-                <option value="anthropic">Anthropic-compatible (/messages)</option>
-              </select>
-            </label>
-            <label className="text-xs font-medium">
-              AI model
-              <input className={fieldStyle} type="text" value={model} disabled={configBusy || running} maxLength={200}
-                placeholder={defaultModels[provider]} onChange={(event) => setModel(event.target.value)} />
-            </label>
-            <label className="text-xs font-medium md:col-span-2">
-              URL endpoint
-              <input className={fieldStyle} type="url" value={endpoint} disabled={configBusy || running} maxLength={500}
-                placeholder={defaultEndpoints[provider]} onChange={(event) => setEndpoint(event.target.value)} />
-            </label>
-            <label className="text-xs font-medium md:col-span-2">
-              API key {config.hasKey && <span className="font-normal text-emerald-700 dark:text-emerald-300">(key saved for the current provider and origin)</span>}
-              <input className={fieldStyle} type="password" autoComplete="off" spellCheck={false} value={apiKey}
-                disabled={configBusy || running} maxLength={500}
-                placeholder={config.hasKey ? "Enter a new key to replace saved key" : "Paste API key (optional for http://localhost)"}
-                onChange={(event) => setApiKey(event.target.value)} />
-            </label>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button className={primaryStyle} type="submit" disabled={configBusy || running || !endpoint.trim() || !model.trim()}>
-              {configBusy ? "Saving…" : "Save AI settings"}
-            </button>
-            {config.configured && (
-              <button type="button" className={actionStyle} disabled={configBusy || running} onClick={() => void clearSettings()}>
-                Clear settings
-              </button>
-            )}
-          </div>
-        </form>
+      {!configBusy && !config.configured && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-200">
+          <span>AI is not configured yet. Set your endpoint, API key, model, and optional persona in AI Settings.</span>
+          <Link href="/ai-settings" className={primaryStyle}>Open AI Settings</Link>
+        </div>
       )}
 
       <form onSubmit={runAi} className="space-y-4">
@@ -323,7 +217,7 @@ export function ReviewPanel({
           <label className="text-sm font-medium">
             Action
             <select className={fieldStyle} value={task} onChange={(event) => { setTask(event.target.value as ReviewTask); setReview(undefined); }}>
-              <option value="edit">Review & Edit (suggest ready-to-apply changes)</option>
+              <option value="edit">Review &amp; Edit (suggest ready-to-apply changes)</option>
               <option value="review">Review only (ATS notes without editing)</option>
             </select>
           </label>
@@ -368,9 +262,11 @@ export function ReviewPanel({
           </div>
         )}
 
-        <p className="text-xs text-slate-600 dark:text-zinc-400">
-          Sending runs against your configured endpoint ({config.endpoint}). Review all suggested edits before applying.
-        </p>
+        {config.configured && (
+          <p className="text-xs text-slate-600 dark:text-zinc-400">
+            Sending runs against your configured endpoint ({config.endpoint}). Review all suggested edits in Live Preview before applying.
+          </p>
+        )}
 
         {error && <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">{error}</p>}
 
@@ -430,14 +326,14 @@ export function ReviewPanel({
 
           {review.mode === "full" && review.task === "edit" && review.draft && (
             <div className="space-y-2 rounded-lg bg-slate-50 p-3 text-xs dark:bg-white/5">
-              <p className="font-semibold text-slate-800 dark:text-zinc-100">Full CV edit ready to apply</p>
+              <p className="font-semibold text-slate-800 dark:text-zinc-100">Full CV edit ready in Live Preview</p>
               <p className="text-slate-600 dark:text-zinc-300">
                 Experience entries: {review.draft.experience?.length ?? draft.experience.length} · Education entries: {review.draft.education?.length ?? draft.education.length}.
-                You can inspect the live preview and save only when satisfied.
+                Inspect the inline diff in Live Preview, pick sections, or apply all below.
               </p>
               <button type="button" className={primaryStyle} disabled={editorBusy || stale}
                 onClick={() => review.draft && onApplyFull(review.draft)}>
-                Apply full CV edit
+                Apply all edits
               </button>
             </div>
           )}

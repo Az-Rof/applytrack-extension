@@ -175,6 +175,36 @@
     ? rawEmploymentType.split(/\s*,\s*/).map((value) => glintsEmploymentTypes[value.toUpperCase()] ?? value).join(", ")
     : rawEmploymentType;
   const visibleSalary = isGlintsList && !glintsScope ? "" : text('[data-automation="job-detail-salary"], [data-testid="jobsearch-JobDescriptionSection-sectionItem-salary"]');
+  const cleanBlock = (value) => typeof value === "string"
+    ? value.replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim()
+    : "";
+  const descriptionSelectors = [
+    ".jobs-description__content",
+    ".jobs-box__html-content",
+    "#job-details",
+    ".show-more-less-html__markup",
+    "#jobDescriptionText",
+    '[data-automation="jobAdDetails"]',
+    '[data-testid="job-description"]',
+    '[itemprop="description"]',
+  ];
+  let jobDescription = "";
+  for (const selector of descriptionSelectors) {
+    const node = scope.querySelector(selector) ?? document.querySelector(selector);
+    const candidate = cleanBlock(node?.innerText ?? node?.textContent ?? "");
+    if (candidate.length >= 80) {
+      jobDescription = candidate;
+      break;
+    }
+  }
+  if (!jobDescription && typeof posting?.description === "string") {
+    const html = new DOMParser().parseFromString(posting.description, "text/html");
+    jobDescription = cleanBlock(html.body?.innerText ?? html.body?.textContent ?? "");
+  }
+  if (!jobDescription) {
+    const fallbackNode = (scope !== document ? scope : null) ?? document.querySelector("main, article, [role='main']") ?? document.body;
+    jobDescription = cleanBlock(fallbackNode?.innerText ?? fallbackNode?.textContent ?? "");
+  }
   return {
     jobTitle: (compact(posting?.title) || glintsTitle || (isGlintsList ? "" :
       (text('[data-automation="job-detail-title"]') || text("h1") || (scope === document ? meta("og:title") : "")))).slice(0, 200),
@@ -188,5 +218,6 @@
     salary: ((structuredSalary && [compact(salary?.currency), structuredSalary, compact(pay?.unitText)].filter(Boolean).join(" ")) ||
       (/\d/.test(visibleSalary) ? visibleSalary : "")).slice(0, 100),
     jobUrl: jobUrl.slice(0, 2000),
+    jobDescription: jobDescription.slice(0, 15_000),
   };
 }

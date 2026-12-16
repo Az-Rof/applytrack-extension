@@ -12,6 +12,7 @@ import {
   LogOut,
   RefreshCw,
   Settings,
+  Sparkles,
   X,
 } from "lucide-react";
 import { cn } from "@/ui/utils";
@@ -32,6 +33,7 @@ const NAV_GROUPS = [
       { href: "/cv-editor", label: "CV Editor", icon: FileText },
       { href: "/reminders", label: "Reminders", icon: Bell },
       { href: "/sync", label: "Sync Hub", icon: RefreshCw },
+      { href: "/ai-settings", label: "AI Settings", icon: Sparkles },
     ],
   },
 ];
