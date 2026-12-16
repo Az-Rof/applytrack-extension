@@ -10,8 +10,8 @@ let busy = false;
 let currentJob = {};
 let reviewRunning = false;
 let reviewAbort = null;
+let reviewConfig = null;
 const initialMode = new URLSearchParams(location.search).get("mode") === "review" ? "review" : "capture";
-let activeTab = initialMode;
 const saveStatus = form.elements.namedItem("status");
 const dateInput = form.elements.namedItem("appliedAt");
 
@@ -51,7 +51,6 @@ function assignDraft(draft = {}) {
 }
 
 function switchTab(mode) {
-  activeTab = mode;
   const isReview = mode === "review";
   $("#capture-form").hidden = isReview;
   $("#review-pane").hidden = !isReview;
@@ -83,8 +82,23 @@ function fillList(containerId, items) {
   }
 }
 
-async function runJobReview(fromUserGesture = false) {
-  if (reviewRunning) return;
+async function loadReviewConfig() {
+  try {
+    reviewConfig = await request("read-cv-review-config");
+  } catch {
+    reviewConfig = null;
+  }
+}
+
+async function runJobReview() {
+  if (reviewRunning || busy) return;
+  const config = reviewConfig;
+  const job = currentJob;
+  if (!config?.configured) {
+    $("#review-setup").hidden = false;
+    showReviewStatus("Atur AI Endpoint, Model, dan API Key dulu di Dashboard → AI Settings.", "err");
+    return;
+  }
   reviewRunning = true;
   $("#run-review").disabled = true;
   $("#cancel-review").hidden = false;
@@ -95,19 +109,12 @@ async function runJobReview(fromUserGesture = false) {
   const controller = new AbortController();
   reviewAbort = controller;
   try {
-    const config = await request("read-cv-review-config");
-    if (!config?.configured) {
-      $("#review-setup").hidden = false;
-      throw new Error("Atur AI Endpoint, Model, dan API Key dulu di Dashboard → AI Settings.");
-    }
     const originPattern = new URL(config.endpoint).origin + "/*";
-    let granted = await chrome.permissions.contains({ origins: [originPattern] });
-    if (!granted && fromUserGesture) {
-      granted = await chrome.permissions.request({ origins: [originPattern] });
-    }
+    const granted = await chrome.permissions.request({ origins: [originPattern] });
     if (!granted) {
       throw new Error(`Klik "Analisis kecocokan CV" untuk mengizinkan koneksi ke ${originPattern}.`);
     }
+    controller.signal.throwIfAborted();
 
     const result = await new Promise((resolve, reject) => {
       const port = chrome.runtime.connect({ name: "cv-review" });
@@ -126,7 +133,7 @@ async function runJobReview(fromUserGesture = false) {
         if (reply?.ok) resolve(reply.value);
         else reject(new Error(reply?.error ?? "Gagal menjalankan AI review."));
       });
-      port.postMessage({ type: "job-match", job: currentJob });
+      port.postMessage({ type: "job-match", job, endpoint: config.endpoint });
     });
 
     const verdictMap = {
@@ -182,7 +189,6 @@ async function readPage(refresh = false) {
   } finally {
     setBusy(false);
   }
-  if (!refresh && activeTab === "review") void runJobReview(false);
 }
 
 form.addEventListener("input", () => { dirty = true; });
@@ -226,7 +232,7 @@ form.addEventListener("submit", async (event) => {
 
 $("#tab-capture").addEventListener("click", () => switchTab("capture"));
 $("#tab-review").addEventListener("click", () => switchTab("review"));
-$("#run-review").addEventListener("click", () => void runJobReview(true));
+$("#run-review").addEventListener("click", () => void runJobReview());
 $("#cancel-review").addEventListener("click", () => reviewAbort?.abort());
 $("#goto-capture").addEventListener("click", () => switchTab("capture"));
 const openAiSettings = () => void chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html#/ai-settings") });
@@ -237,7 +243,9 @@ $("#open-cv-editor-2").addEventListener("click", openCvEditor);
 
 chrome.runtime.onMessage.addListener((message) => {
   if (message?.type === "vault-changed" && message.kind === "lock") location.reload();
+  if (message?.type === "vault-changed" && message.kind === "data") void loadReviewConfig();
 });
 
 switchTab(initialMode);
 void readPage();
+void loadReviewConfig();

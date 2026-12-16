@@ -834,6 +834,9 @@ chrome.runtime.onConnect.addListener((port) => {
         };
       });
       controller.signal.throwIfAborted();
+      if (input?.type === "job-match" && input.endpoint !== config?.endpoint) {
+        throw new Error("Pengaturan AI berubah. Coba analisis lagi.");
+      }
       const value = input?.type === "job-match"
         ? await generateJobMatchReview(config, cvDraft, input.job, controller.signal)
         : await generateCvReview(config, input, controller.signal);
