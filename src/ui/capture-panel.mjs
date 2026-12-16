@@ -8,6 +8,9 @@ const fields = ["jobTitle", "companyName", "platform", "location", "employmentTy
 let dirty = false;
 let busy = false;
 let currentJob = {};
+let lastReview = null;
+let chatHistory = [];
+let chatRunning = false;
 let reviewRunning = false;
 let reviewAbort = null;
 let reviewConfig = null;
@@ -90,6 +93,122 @@ async function loadReviewConfig() {
   }
 }
 
+function showChatStatus(message, tone = "") {
+  const box = $("#chat-status");
+  box.className = "status" + (tone ? " " + tone : "");
+  box.textContent = message;
+}
+
+function appendInlineFormatted(parent, text) {
+  let last = 0;
+  for (const match of text.matchAll(/\*\*([^*\n]+)\*\*/g)) {
+    const idx = match.index ?? 0;
+    if (idx > last) parent.append(document.createTextNode(text.slice(last, idx)));
+    const strong = document.createElement("strong");
+    strong.textContent = match[1];
+    parent.append(strong);
+    last = idx + match[0].length;
+  }
+  if (last < text.length) parent.append(document.createTextNode(text.slice(last)));
+}
+
+function appendChatBubble(role, text) {
+  const log = $("#chat-log");
+  const item = document.createElement("div");
+  item.className = "chat-msg " + role;
+  if (role === "user") {
+    item.textContent = text;
+  } else {
+    let list = null;
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) {
+        list = null;
+        continue;
+      }
+      if (/^[-•*]\s+/.test(line)) {
+        if (!list) {
+          list = document.createElement("ul");
+          item.append(list);
+        }
+        const li = document.createElement("li");
+        appendInlineFormatted(li, line.replace(/^[-•*]\s+/, ""));
+        list.append(li);
+      } else {
+        list = null;
+        const p = document.createElement("p");
+        appendInlineFormatted(p, line);
+        item.append(p);
+      }
+    }
+  }
+  log.append(item);
+  item.scrollIntoView({ behavior: "smooth", block: "end" });
+}
+
+function resetChat() {
+  chatHistory = [];
+  $("#chat-log").replaceChildren();
+  $("#chat-input").value = "";
+  showChatStatus("");
+}
+
+async function sendChat(event) {
+  event.preventDefault();
+  if (chatRunning || reviewRunning || !lastReview) return;
+  const config = reviewConfig;
+  if (!config?.configured) {
+    showChatStatus("Atur AI Endpoint, Model, dan API Key dulu di Dashboard → AI Settings.", "err");
+    return;
+  }
+  const input = $("#chat-input");
+  const message = input.value.trim();
+  if (!message) return;
+
+  chatRunning = true;
+  input.disabled = true;
+  $("#chat-send").disabled = true;
+  showChatStatus("AI sedang membalas…");
+  appendChatBubble("user", message);
+  input.value = "";
+
+  try {
+    const originPattern = new URL(config.endpoint).origin + "/*";
+    const granted = await chrome.permissions.request({ origins: [originPattern] });
+    if (!granted) throw new Error(`Izinkan ApplyTrack terhubung ke ${originPattern}.`);
+
+    const result = await new Promise((resolve, reject) => {
+      const port = chrome.runtime.connect({ name: "cv-review" });
+      port.onDisconnect.addListener(() => {
+        reject(new Error(chrome.runtime.lastError?.message ?? "Koneksi chat terputus sebelum selesai."));
+      });
+      port.onMessage.addListener((reply) => {
+        port.disconnect();
+        if (reply?.ok) resolve(reply.value);
+        else reject(new Error(reply?.error ?? "Gagal membalas chat."));
+      });
+      port.postMessage({
+        type: "job-match-chat",
+        job: currentJob,
+        review: lastReview,
+        history: chatHistory,
+        message,
+      });
+    });
+
+    chatHistory.push({ role: "user", content: message }, { role: "assistant", content: result.reply });
+    appendChatBubble("assistant", result.reply);
+    showChatStatus("");
+  } catch (error) {
+    showChatStatus(error instanceof Error ? error.message : "Gagal membalas chat.", "err");
+  } finally {
+    chatRunning = false;
+    input.disabled = false;
+    $("#chat-send").disabled = false;
+    input.focus();
+  }
+}
+
 async function runJobReview() {
   if (reviewRunning || busy) return;
   const config = reviewConfig;
@@ -100,6 +219,8 @@ async function runJobReview() {
     return;
   }
   reviewRunning = true;
+  lastReview = null;
+  resetChat();
   $("#run-review").disabled = true;
   $("#cancel-review").hidden = false;
   $("#review-setup").hidden = true;
@@ -150,6 +271,7 @@ async function runJobReview() {
     fillList("#review-matches", result.matches);
     fillList("#review-gaps", result.gaps);
     fillList("#review-tips", result.tips);
+    lastReview = result;
     $("#review-result").hidden = false;
     showReviewStatus("");
   } catch (error) {
@@ -234,6 +356,7 @@ $("#tab-capture").addEventListener("click", () => switchTab("capture"));
 $("#tab-review").addEventListener("click", () => switchTab("review"));
 $("#run-review").addEventListener("click", () => void runJobReview());
 $("#cancel-review").addEventListener("click", () => reviewAbort?.abort());
+$("#chat-form").addEventListener("submit", (event) => void sendChat(event));
 $("#goto-capture").addEventListener("click", () => switchTab("capture"));
 const openAiSettings = () => void chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html#/ai-settings") });
 const openCvEditor = () => void chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html#/cv-editor") });

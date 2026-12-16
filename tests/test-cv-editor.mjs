@@ -4,7 +4,7 @@ import { build } from "esbuild";
 import { mapDraft } from "../src/ui/pages/cv-editor/import-cv.ts";
 import { changedSections, diffLineLists, diffWords, mergeDraftBySections } from "../src/ui/pages/cv-editor/cv-diff.ts";
 import { validateCvDraft } from "../src/applications/model.mjs";
-import { generateJobMatchReview, publicAiConfig, validateAiConfig } from "../src/background/cv-review.mjs";
+import { generateCvEditChat, generateJobMatchChat, generateJobMatchReview, publicAiConfig, validateAiConfig } from "../src/background/cv-review.mjs";
 
 async function loadRedactReviewText() {
   const result = await build({
@@ -288,5 +288,13 @@ test("generateJobMatchReview rejects missing CV draft or missing AI config", asy
   await assert.rejects(
     () => generateJobMatchReview(null, { summary: "Dev" }, { jobTitle: "Engineer" }, signal),
     /AI Endpoint/i,
+  );
+  await assert.rejects(
+    () => generateJobMatchChat({ endpoint: "https://api.openai.com/v1/chat/completions", model: "gpt-4.1-mini" }, { summary: "Dev" }, { message: "   " }, signal),
+    /balasan/i,
+  );
+  await assert.rejects(
+    () => generateCvEditChat({ endpoint: "https://api.openai.com/v1/chat/completions", model: "gpt-4.1-mini" }, { draft: { summary: "Dev" }, message: "   " }, signal),
+    /message/i,
   );
 });

@@ -1,7 +1,8 @@
 import { applyAutoStatusRule, generateFollowUpReminders, listApplications, listReminders } from "@/ui/data";
 import Link from "@/ui/navigation";
 import { usePathname } from "@/ui/navigation";
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import {
   Bell,
   CalendarClock,
@@ -56,8 +57,21 @@ const ROUTE_LABELS: Record<string, string> = {
   "/insights": "Insights",
   "/reminders": "Reminders",
   "/sync": "Sync Hub",
+  "/ai-settings": "AI Settings",
   "/settings": "Local settings",
 };
+
+type RightRailContextValue = {
+  setRightRailContent: (node: ReactNode | null) => void;
+};
+
+const RightRailContext = createContext<RightRailContextValue>({
+  setRightRailContent: () => {},
+});
+
+export function useRightRail() {
+  return useContext(RightRailContext);
+}
 
 function getBreadcrumb(pathname: string): { label: string; sub?: string } {
   if (ROUTE_LABELS[pathname]) return { label: ROUTE_LABELS[pathname] };
@@ -203,6 +217,7 @@ export function AppShell({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [rightRailOpen, setRightRailOpen] = useState(pathname === "/");
+  const [rightRailContent, setRightRailContent] = useState<ReactNode | null>(null);
   const [reminders, setReminders] = useState<RailReminder[]>([]);
   const [activities, setActivities] = useState<RailActivity[]>([]);
 
@@ -218,8 +233,11 @@ export function AppShell({
 
   // Auto-adapt right rail default visibility per route: open on Dashboard, closed elsewhere
   useEffect(() => {
+    setRightRailContent(null);
     setRightRailOpen(pathname === "/");
   }, [pathname]);
+
+  const showRightRail = rightRailOpen || Boolean(rightRailContent);
 
   // Global Cmd+K / Ctrl+K shortcut for Quick Search
   useEffect(() => {
@@ -267,7 +285,10 @@ export function AppShell({
 
   const breadcrumb = getBreadcrumb(pathname);
 
+  const railValue = useMemo(() => ({ setRightRailContent }), []);
+
   return (
+    <RightRailContext.Provider value={railValue}>
     <div className="flex min-h-screen">
       <Sidebar
         collapsed={sidebarCollapsed}
@@ -402,50 +423,58 @@ export function AppShell({
           </main>
 
           {/* Desktop Adaptive Right Rail */}
-          {rightRailOpen && (
-            <aside className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-72 shrink-0 overflow-y-auto border-l border-slate-200/80 bg-white px-4 py-5 xl:block dark:border-white/10 dark:bg-[#111216]">
-              <RightRailBody reminders={reminders} activities={activities} />
+          {showRightRail && (
+            <aside className={cn(
+              "sticky top-14 hidden h-[calc(100vh-3.5rem)] shrink-0 overflow-y-auto border-l border-slate-200/80 bg-white px-4 py-5 xl:block dark:border-white/10 dark:bg-[#111216]",
+              rightRailContent ? "w-96" : "w-72",
+            )}>
+              {rightRailContent ?? <RightRailBody reminders={reminders} activities={activities} />}
             </aside>
           )}
         </div>
       </div>
 
       {/* Mobile / Tablet Slide-over Right Rail */}
-      {rightRailOpen && (
+      {showRightRail && (
         <div
           className="fixed inset-0 z-50 flex justify-end xl:hidden"
           role="dialog"
           aria-modal="true"
-          aria-label="Reminders and recent activity"
+          aria-label={rightRailContent ? "AI CV Editor" : "Reminders and recent activity"}
         >
           <div
             className="fixed inset-0 bg-black/40 backdrop-blur-[1px]"
-            onClick={() => setRightRailOpen(false)}
+            onClick={() => { setRightRailOpen(false); setRightRailContent(null); }}
           />
-          <aside className="relative z-10 h-full w-80 max-w-[85vw] overflow-y-auto border-l border-slate-200 bg-white px-4 py-5 shadow-xl dark:border-white/10 dark:bg-[#111216]">
-            <div className="mb-4 flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
-                Activity Feed
-              </span>
-              <button
-                type="button"
-                onClick={() => setRightRailOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:text-zinc-400 dark:hover:bg-white/5"
-                aria-label="Close activity panel"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <RightRailBody
-              reminders={reminders}
-              activities={activities}
-              onNavigate={() => setRightRailOpen(false)}
-            />
+          <aside className="relative z-10 h-full w-96 max-w-[90vw] overflow-y-auto border-l border-slate-200 bg-white px-4 py-5 shadow-xl dark:border-white/10 dark:bg-[#111216]">
+            {!rightRailContent && (
+              <div className="mb-4 flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
+                  Activity Feed
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setRightRailOpen(false)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:text-zinc-400 dark:hover:bg-white/5"
+                  aria-label="Close activity panel"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            )}
+            {rightRailContent ?? (
+              <RightRailBody
+                reminders={reminders}
+                activities={activities}
+                onNavigate={() => setRightRailOpen(false)}
+              />
+            )}
           </aside>
         </div>
       )}
 
       <QuickSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
     </div>
+    </RightRailContext.Provider>
   );
 }
