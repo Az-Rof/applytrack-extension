@@ -12,7 +12,7 @@ import { acceptJobStreetRows, fetchBoardRows, fetchKalibrrPostingLocation } from
 import { findRecentGlintsApplication, findGlintsSubmittedApplication } from "../job-boards/readers.mjs";
 import { applyPlatformRows, normalizeGlintsCapturedSalary } from "../job-boards/platform-sync.mjs";
 import { boards, indeedMyJobs, linkedInStage, platformForUrl, postingId, reconcileScripts } from "../job-boards/platforms.mjs";
-import { defaultAiConfig, generateCvReview, publicAiConfig, validateAiConfig } from "./cv-review.mjs";
+import { defaultAiConfig, generateCvReview, generateJobMatchReview, publicAiConfig, validateAiConfig } from "./cv-review.mjs";
 
 const SESSION = "vaultSession";
 const LOCK_ALARM = "vault-lock";
@@ -815,8 +815,9 @@ chrome.notifications.onClicked.addListener((id) => {
 });
 chrome.runtime.onConnect.addListener((port) => {
   const sender = port.sender;
-  if (port.name !== "cv-review" || sender?.id !== chrome.runtime.id ||
-    sender.url?.split(/[?#]/, 1)[0] !== chrome.runtime.getURL("dashboard.html")) return;
+  const senderPath = sender?.url?.split(/[?#]/, 1)[0];
+  const allowedReviewPages = [chrome.runtime.getURL("dashboard.html"), chrome.runtime.getURL("capture-panel.html")];
+  if (port.name !== "cv-review" || sender?.id !== chrome.runtime.id || !allowedReviewPages.includes(senderPath)) return;
 
   const controller = new AbortController();
   const disconnect = () => controller.abort();
@@ -825,12 +826,17 @@ chrome.runtime.onConnect.addListener((port) => {
     port.onMessage.removeListener(handleReview);
     activeReviews.add(controller);
     try {
-      const config = await serialize(async () => {
+      const { config, cvDraft } = await serialize(async () => {
         const { data } = await openData(await readVault());
-        return data.cvAiConfig ?? (data.cvReviewKey ? { ...defaultAiConfig, apiKey: data.cvReviewKey } : null);
+        return {
+          config: data.cvAiConfig ?? (data.cvReviewKey ? { ...defaultAiConfig, apiKey: data.cvReviewKey } : null),
+          cvDraft: data.cvDraft ?? null,
+        };
       });
       controller.signal.throwIfAborted();
-      const value = await generateCvReview(config, input, controller.signal);
+      const value = input?.type === "job-match"
+        ? await generateJobMatchReview(config, cvDraft, input.job, controller.signal)
+        : await generateCvReview(config, input, controller.signal);
       if (!controller.signal.aborted) port.postMessage({ ok: true, value });
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -850,8 +856,9 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id || !message || typeof message.type !== "string") return;
   const failure = (error) => respond({ ok: false, error: error instanceof Error ? error.message : "The operation failed." });
   if (message.type === "vault-request" && trustedPages.some((page) => chrome.runtime.getURL(page) === url)) {
-    if ((message.action === "read-cv-review-config" || message.action === "save-cv-review-key") &&
-      url !== chrome.runtime.getURL("dashboard.html")) return;
+    if ((message.action === "save-cv-review-key" && url !== chrome.runtime.getURL("dashboard.html")) ||
+      (message.action === "read-cv-review-config" &&
+        url !== chrome.runtime.getURL("dashboard.html") && url !== chrome.runtime.getURL("capture-panel.html"))) return;
     const operation = message.action === "sync-board" ? syncBoard(message.input ?? {})
       : message.action === "register-boards" ? reconcileScripts() : serialize(() => handle(message, sender));
     operation.then((value) => respond({ ok: true, value }), failure);
