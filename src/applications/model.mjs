@@ -208,7 +208,7 @@ export function validateCvDraft(draft) {
       id: identity(row?.id),
       ...Object.fromEntries(labels.map((label) => [label, field(row[label], 300)])),
       [detailKey]: field(row[detailKey], 5000),
-      ...(detailKey === "description" ? { current: row.current === true } : {}),
+      ...(detailKey === "description" ? { current: row.current === true, ...(row.current === true ? { endDate: "" } : {}) } : {}),
     }));
     unique(items);
     return items;
