@@ -12,7 +12,7 @@ import { acceptJobStreetRows, fetchBoardRows, fetchKalibrrPostingLocation } from
 import { findRecentGlintsApplication, findGlintsSubmittedApplication } from "../job-boards/readers.mjs";
 import { applyPlatformRows, normalizeGlintsCapturedSalary } from "../job-boards/platform-sync.mjs";
 import { boards, indeedMyJobs, linkedInStage, platformForUrl, postingId, reconcileScripts } from "../job-boards/platforms.mjs";
-import { defaultAiConfig, generateCvReview, generateJobMatchReview, publicAiConfig, validateAiConfig } from "./cv-review.mjs";
+import { defaultAiConfig, generateCvEditChat, generateCvReview, generateJobMatchChat, generateJobMatchReview, publicAiConfig, validateAiConfig } from "./cv-review.mjs";
 
 const SESSION = "vaultSession";
 const LOCK_ALARM = "vault-lock";
@@ -839,7 +839,11 @@ chrome.runtime.onConnect.addListener((port) => {
       }
       const value = input?.type === "job-match"
         ? await generateJobMatchReview(config, cvDraft, input.job, controller.signal)
-        : await generateCvReview(config, input, controller.signal);
+        : input?.type === "job-match-chat"
+          ? await generateJobMatchChat(config, cvDraft, input, controller.signal)
+          : input?.type === "cv-edit-chat"
+            ? await generateCvEditChat(config, input, controller.signal)
+            : await generateCvReview(config, input, controller.signal);
       if (!controller.signal.aborted) port.postMessage({ ok: true, value });
     } catch (error) {
       if (!controller.signal.aborted) {

@@ -76,6 +76,62 @@ export function redactReviewText(text: string, contact: CvDraft["contact"]): str
     });
 }
 
+export type CvChatTurn = { role: "user" | "assistant"; content: string };
+export type CvChatReply = { reply: string; draft?: Partial<CvDraft> };
+
+export async function chatCvEdit({
+  endpoint,
+  draft,
+  pendingDraft,
+  reviewNotes,
+  importedSource,
+  jobDescription,
+  history,
+  message,
+  signal,
+}: {
+  endpoint: string;
+  draft: CvDraft;
+  pendingDraft?: CvDraft | null;
+  reviewNotes?: string[];
+  importedSource?: string;
+  jobDescription: string;
+  history: CvChatTurn[];
+  message: string;
+  signal: AbortSignal;
+}): Promise<CvChatReply> {
+  signal.throwIfAborted();
+  let originPattern: string;
+  try {
+    originPattern = new URL(endpoint).origin + "/*";
+  } catch {
+    throw new Error("Enter a valid AI endpoint URL in AI Settings.");
+  }
+  const granted = await chrome.permissions.request({ origins: [originPattern] });
+  signal.throwIfAborted();
+  if (!granted) throw new Error(`Allow ApplyTrack to connect to ${originPattern} to chat with the AI editor.`);
+
+  return new Promise((resolve, reject) => {
+    const port = chrome.runtime.connect({ name: "cv-review" });
+    const abort = () => {
+      port.disconnect();
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    port.onDisconnect.addListener(() => {
+      signal.removeEventListener("abort", abort);
+      reject(new Error(chrome.runtime.lastError?.message ?? "The AI chat ended before a response arrived."));
+    });
+    port.onMessage.addListener((reply: { ok: true; value: CvChatReply } | { ok: false; error: string }) => {
+      signal.removeEventListener("abort", abort);
+      port.disconnect();
+      if (reply.ok) resolve(reply.value);
+      else reject(new Error(reply.error));
+    });
+    port.postMessage({ type: "cv-edit-chat", draft, pendingDraft, reviewNotes, importedSource, jobDescription, history, message });
+  });
+}
+
 export async function reviewCv({
   endpoint,
   mode,

@@ -1,9 +1,10 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { request } from "@/ui/data";
+import { useRightRail } from "@/ui/components/layout/app-shell";
 import { ReviewPanel } from "./review-panel";
 import { changedSections, diffLineLists, diffSectionLabels, diffWords, mergeDraftBySections } from "./cv-diff";
 import type { DiffSection, DiffToken } from "./cv-diff";
@@ -189,6 +190,7 @@ function TextField({ label, value, onChange, placeholder, rows = 4, maxLength = 
 }
 
 export default function CvEditorPage() {
+  const { setRightRailContent } = useRightRail();
   const [draft, setDraft] = useState<CvDraft>(blankDraft);
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -325,6 +327,19 @@ export default function CvEditorPage() {
     }
   };
 
+  const handleMergePatch = (incoming: Partial<CvDraft>) => {
+    setPendingPatch((prev) => {
+      const merged: Partial<CvDraft> = {
+        ...(prev ?? {}),
+        ...incoming,
+        ...(prev?.contact || incoming.contact ? { contact: { ...draft.contact, ...(prev?.contact ?? {}), ...(incoming.contact ?? {}) } } : {}),
+      };
+      setSelectedDiffSections(new Set(changedSections(draft, merged)));
+      setPreviewMode("diff");
+      return merged;
+    });
+  };
+
   const applyPendingPatch = () => {
     if (!pendingPatch || !selectedDiffSections.size) return;
     setDraft((current) => normalizeDraft(mergeDraftBySections(current, pendingPatch, selectedDiffSections)));
@@ -336,11 +351,55 @@ export default function CvEditorPage() {
   };
 
   const diffKeys = pendingPatch ? changedSections(draft, pendingPatch) : [];
-  const mergedPreviewDraft = pendingPatch ? mergeDraftBySections(draft, pendingPatch, selectedDiffSections) : draft;
+  const mergedPreviewDraft = useMemo(
+    () => (pendingPatch ? mergeDraftBySections(draft, pendingPatch, selectedDiffSections) : draft),
+    [draft, pendingPatch, selectedDiffSections],
+  );
   const documentContent = renderCv(draft);
   const previewContent = pendingPatch
     ? (previewMode === "diff" ? renderCvDiff(draft, mergedPreviewDraft) : renderCv(mergedPreviewDraft))
     : documentContent;
+
+  useEffect(() => {
+    if (!reviewOpen) {
+      setRightRailContent(null);
+      return;
+    }
+    setRightRailContent(
+      <ReviewPanel
+        draft={draft}
+        workingDraft={mergedPreviewDraft}
+        hasPendingEdits={Boolean(pendingPatch)}
+        importedSource={importedSource}
+        editorBusy={saving || uploading}
+        onRunningChange={setReviewRunning}
+        onPreviewPatch={handlePreviewPatch}
+        onMergePatch={handleMergePatch}
+        onClose={() => { setReviewRunning(false); setPendingPatch(null); setReviewOpen(false); }}
+        onApplySection={(section, text, itemId) => {
+          if (section === "experience" && itemId) updateExperience(itemId, { description: text });
+          else if (section === "education" && itemId) updateEducation(itemId, { details: text });
+          else if (section !== "experience" && section !== "education") change(section, text);
+          setPendingPatch(null);
+          setReviewRunning(false);
+          setReviewOpen(false);
+        }}
+        onApplyFull={(patch) => {
+          setDraft((current) => normalizeDraft({
+            ...current,
+            ...patch,
+            contact: { ...current.contact, ...(patch.contact ?? {}) },
+          }));
+          setPendingPatch(null);
+          markDirty();
+          setReviewRunning(false);
+          setReviewOpen(false);
+        }}
+      />,
+    );
+  }, [reviewOpen, draft, mergedPreviewDraft, importedSource, saving, uploading, setRightRailContent]);
+
+  useEffect(() => () => setRightRailContent(null), [setRightRailContent]);
 
   return (
     <main className="cv-editor mx-auto max-w-[1440px] space-y-5 pb-8">
@@ -391,35 +450,6 @@ export default function CvEditorPage() {
       {uploadMessage && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-200">{uploadMessage}</div>}
       {loading && <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-500 dark:border-white/10 dark:bg-white/[.03] dark:text-zinc-400"><LoaderCircle className="h-4 w-4 animate-spin" />Loading your encrypted CV draft…</div>}
 
-      {reviewOpen && (
-        <ReviewPanel
-          draft={draft}
-          importedSource={importedSource}
-          editorBusy={saving || uploading}
-          onRunningChange={setReviewRunning}
-          onPreviewPatch={handlePreviewPatch}
-          onClose={() => { setReviewRunning(false); setPendingPatch(null); setReviewOpen(false); }}
-          onApplySection={(section, text, itemId) => {
-            if (section === "experience" && itemId) updateExperience(itemId, { description: text });
-            else if (section === "education" && itemId) updateEducation(itemId, { details: text });
-            else if (section !== "experience" && section !== "education") change(section, text);
-            setPendingPatch(null);
-            setReviewRunning(false);
-            setReviewOpen(false);
-          }}
-          onApplyFull={(patch) => {
-            setDraft((current) => normalizeDraft({
-              ...current,
-              ...patch,
-              contact: { ...current.contact, ...(patch.contact ?? {}) },
-            }));
-            setPendingPatch(null);
-            markDirty();
-            setReviewRunning(false);
-            setReviewOpen(false);
-          }}
-        />
-      )}
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(380px,.9fr)_minmax(540px,1.1fr)]">
         <fieldset aria-label="CV sections" disabled={loading || saving || uploading || reviewRunning} className="min-w-0 space-y-4">
           <section className="card p-4 sm:p-5">

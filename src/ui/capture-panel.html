@@ -317,6 +317,71 @@
         display:flex;
         gap:8px;
       }
+      .chat-log {
+        display:grid;
+        gap:10px;
+      }
+      .chat-log:empty {
+        display:none;
+      }
+      .chat-msg {
+        padding:9px 12px;
+        border-radius:12px;
+        font-size:12.5px;
+        line-height:1.5;
+        word-break:break-word;
+      }
+      .chat-msg.user {
+        background:var(--accent);
+        color:#fff;
+        justify-self:end;
+        max-width:85%;
+        border-bottom-right-radius:4px;
+      }
+      .chat-msg.assistant {
+        background:transparent;
+        padding:4px 0;
+        color:var(--text);
+        justify-self:stretch;
+      }
+      .chat-msg.assistant p {
+        margin:0 0 6px;
+      }
+      .chat-msg.assistant p:last-child,
+      .chat-msg.assistant ul:last-child {
+        margin-bottom:0;
+      }
+      .chat-msg.assistant ul {
+        margin:0 0 6px;
+        padding-left:18px;
+        display:grid;
+        gap:4px;
+      }
+      .chat-composer {
+        position:sticky;
+        bottom:0;
+        background:var(--surface);
+        padding-top:10px;
+        border-top:1px solid var(--border);
+        display:grid;
+        gap:6px;
+      }
+      .chat-form {
+        display:flex;
+        gap:6px;
+        padding:0;
+        border:0;
+        background:transparent;
+      }
+      .chat-form input {
+        flex:1;
+        padding:9px 11px;
+      }
+      .chat-form button {
+        width:auto;
+        padding:9px 14px;
+        flex-shrink:0;
+      }
       @media(min-width:520px) {
         .grid {
           grid-template-columns:1fr 1fr;
@@ -375,6 +440,14 @@
           <div class="row-actions">
             <button type="button" id="goto-capture" class="secondary">Simpan ke Tracker</button>
             <button type="button" id="open-cv-editor-2" class="secondary">Edit CV</button>
+          </div>
+          <div id="chat-log" class="chat-log" aria-live="polite"></div>
+          <div class="chat-composer">
+            <p id="chat-status" class="status" role="status" aria-live="polite" style="margin:0;"></p>
+            <form id="chat-form" class="chat-form">
+              <input id="chat-input" type="text" maxlength="2000" autocomplete="off" placeholder="Balas atau sanggah review AI…" />
+              <button id="chat-send" type="submit">Kirim</button>
+            </form>
           </div>
         </div>
       </section>
