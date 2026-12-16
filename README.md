@@ -70,6 +70,16 @@ Open **Dashboard → Local settings** from the sidebar. Use **Lock and notificat
 
 ![Applications dashboard showing search, filters, progress, and application statuses](docs/screenshots/applications.png)
 
+## Create an ATS-friendly CV
+
+Open **Workspace → CV Editor** and choose **Classic** or **Compact**. Fill in your contact details, summary, experience, education, and skills. The single-column preview updates as you edit, and empty sections are left out of the PDF.
+
+To start from an existing CV, click **Upload CV** and select a text-based PDF, DOCX, or UTF-8 TXT file up to 10 MB. Review the imported sections and edit them before saving. PDF imports support up to 20 pages with selectable text.
+
+To review a CV section, open **Review with AI**, enter an [OpenRouter API key](https://openrouter.ai/settings/keys), and select **Save key**. The key stays in this browser's encrypted vault and can be replaced or removed from the same panel. Check the prepared text, optionally add a job description, and choose **Generate suggestion**. Allow the connection to OpenRouter if your browser asks. ApplyTrack sends the text to OpenRouter for GPT-4.1 Mini, and usage may consume your credits. Edit the suggestion before applying it to your CV, then select **Save draft**.
+
+Use **Save draft** to keep your CV in the encrypted vault, or **Clear draft** to remove it. To export your CV, choose **Save as PDF** in the editor, then select **Save as PDF** as the destination in the browser print dialog.
+
 ## Backups and upgrades
 
 In **Local settings → Excel import and export**, use **Export Excel** to download your application list or create an import template. **Import Excel** accepts `.xlsx` files with **Job Title**, **Company**, and **Platform** columns. You can preview the number of new applications and duplicates before saving. Existing applications are preserved. Excel files contain readable application details. Use an encrypted backup to preserve the complete vault, including history, reminders, and settings.

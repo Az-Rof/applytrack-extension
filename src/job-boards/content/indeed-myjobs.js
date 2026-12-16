@@ -43,6 +43,8 @@
       jobKey: row.jobKey,
       jobUrl: row.jobUrl,
       ...(typeof row.jobClosed === "boolean" ? { jobClosed: row.jobClosed } : {}),
+      ...(typeof row.applicationViewedAt === "string" ? { applicationViewedAt: row.applicationViewedAt } : {}),
+      ...(row.candidateReviewed === true ? { candidateReviewed: true } : {}),
       explicitReset: row.explicitReset === true,
       ...(row.explicitReset === true && Number.isFinite(row.timestamp) && row.timestamp > 0
         ? { confirmedAt: row.timestamp } : {}),
@@ -158,7 +160,13 @@
       jobKeyPattern.test(row.jobKey) && typeof row.status === "string");
     for (const row of rows) {
       const confirmed = confirmedUpdates.get(row.jobKey);
-      if (confirmed && typeof row.jobClosed === "boolean") confirmed.jobClosed = row.jobClosed;
+      if (confirmed) {
+        if (typeof row.jobClosed === "boolean") confirmed.jobClosed = row.jobClosed;
+        if (typeof row.applicationViewedAt === "string" &&
+          (!confirmed.applicationViewedAt || row.applicationViewedAt < confirmed.applicationViewedAt)) {
+          confirmed.applicationViewedAt = row.applicationViewedAt;
+        }
+      }
     }
     const previous = new Map((listSnapshot?.pathname === location.pathname ? listSnapshot.rows : [])
       .map((row) => [row.jobKey, statusFor(row)]));
@@ -189,14 +197,17 @@
       const status = known && (row.explicitReset === true || row === confirmedUpdates.get(row.jobKey))
         ? known
         : readVisibleStatus(row, rows) ?? known;
-      if (!status && row.status !== "APPLIED") {
+      if (!status && row.status !== "APPLIED" && !row.applicationViewedAt) {
         unknownStatuses++;
         if (/^[A-Z_]{1,50}$/.test(row.status)) unknownCodes.add(row.status);
       }
-      const baseline = !status && row.status === "APPLIED" && row.isSubmitted === true;
+      const baseline = !status && row.isSubmitted === true &&
+        (row.status === "APPLIED" || typeof row.applicationViewedAt === "string");
       if (!status && !baseline) return [];
+      const syncRow = baseline && !status && row.applicationViewedAt
+        ? { ...row, explicitReset: false, candidateReviewed: row.explicitReset === true ? false : row.candidateReviewed, timestamp: 0 } : row;
       return [{
-        ...syncFields(row),
+        ...syncFields(syncRow),
         status: status ?? "APPLIED",
       }];
     });

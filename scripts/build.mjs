@@ -37,6 +37,8 @@ try {
     ...["dashboard.html", "popup.html", "capture-panel.html", "vault.html", "style.css"].map((name) => copy("ui/" + name, name)),
     copy("ui/interface.mjs"),
     ...["inter-latin.woff2", "inter-OFL.txt"].map((name) => copy("assets/" + name, "ui/" + name)),
+    ...["legacy/build/pdf.worker.min.mjs", "cmaps", "standard_fonts", "LICENSE"].map((name) =>
+      cp(join(root, "node_modules", "pdfjs-dist", name), join(staging, "ui", "pdfjs", name.split("/").at(-1)), { recursive: true })),
   ]);
 
   const bundleOptions = {

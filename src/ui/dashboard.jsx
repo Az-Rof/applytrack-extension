@@ -9,6 +9,7 @@ import AnalyticsPage from "./pages/analytics/page.tsx";
 import RemindersPage from "./pages/reminders/page.tsx";
 import InsightsPage from "./pages/insights/page.tsx";
 import SyncPage from "./pages/sync/page.tsx";
+import CvEditorPage from "./pages/cv-editor/page.tsx";
 import NotFound from "./pages/not-found.tsx";
 import { AppShell } from "./components/layout/app-shell.tsx";
 import { ThemeProvider } from "./components/theme/theme-provider.tsx";
@@ -30,6 +31,7 @@ async function resolvePage(route) {
     case "/reminders": return RemindersPage();
     case "/insights": return InsightsPage();
     case "/sync": return SyncPage();
+    case "/cv-editor": return <CvEditorPage />;
     case "/settings": return <LocalSettings settings={(await readData()).settings} />;
     default: {
       const match = url.pathname.match(/^\/applications\/([^/]+)(\/edit)?$/);

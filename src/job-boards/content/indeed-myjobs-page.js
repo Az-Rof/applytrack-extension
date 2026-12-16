@@ -22,6 +22,11 @@
     const jobs = data.body.appStatusJobs.flatMap((row) => {
       if (typeof row?.jobKey !== "string" || !/^[a-f0-9]{16}$/i.test(row.jobKey)) return [];
       const reported = row.statuses?.selfReportedStatus;
+      const candidateStatus = row.statuses?.candidateStatus;
+      const reviewedAt = candidateStatus?.status === "REVIEWED" && Number.isFinite(candidateStatus.timestamp)
+        ? new Date(candidateStatus.timestamp) : null;
+      const applicationViewedAt = reviewedAt && Number.isFinite(reviewedAt.getTime())
+        ? reviewedAt.toISOString() : undefined;
       const cleared = reported?.status === "UNSET";
       const explicitReset = cleared && Number.isFinite(row.applyTime) &&
         reported.timestamp > row.applyTime;
@@ -36,6 +41,8 @@
         applyTime: Number.isFinite(row.applyTime) ? row.applyTime : null,
         isSubmitted: row.indeedApplyable === true && row.hasIaAppId === true &&
           row.applicationStatus === "DELIVERY_SUCCESS",
+        candidateReviewed: candidateStatus?.status === "REVIEWED",
+        ...(applicationViewedAt ? { applicationViewedAt } : {}),
         timestamp: Number.isFinite(reported?.timestamp) ? reported.timestamp : 0,
         jobTitle: typeof row.jobTitle === "string" ? row.jobTitle.trim().slice(0, 200) : "",
         companyName: typeof row.company?.name === "string" ? row.company.name.trim().slice(0, 200) : "",

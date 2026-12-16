@@ -17,6 +17,7 @@ export type ApplicationRecord = {
   jobFlag: string;
   jobClosed: boolean;
   jobClosedAt?: string;
+  applicationViewedAt?: string;
   source: "MANUAL" | "EXTENSION" | "IMPORT";
   status: ApplicationStatus;
   appliedAt: string;

@@ -5,6 +5,7 @@ import {
   BarChart3,
   Bell,
   BriefcaseBusiness,
+  FileText,
   HeartHandshake,
   LayoutDashboard,
   Lightbulb,
@@ -28,6 +29,7 @@ const NAV_GROUPS = [
     label: "Workspace",
     items: [
       { href: "/applications", label: "Applications", icon: BriefcaseBusiness },
+      { href: "/cv-editor", label: "CV Editor", icon: FileText },
       { href: "/reminders", label: "Reminders", icon: Bell },
       { href: "/sync", label: "Sync Hub", icon: RefreshCw },
     ],

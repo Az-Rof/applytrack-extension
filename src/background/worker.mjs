@@ -3,7 +3,7 @@
   openBackup, protect, requireVaultPassword, unprotect,
 } from "../vault/crypto.mjs";
 import { deleteVault, readVault, writeVault } from "../vault/storage.mjs";
-import { emptyData, importExcelApplications, lockDurations, mergeData, saveApplication, saveReminder, statuses, validateData, validateReport } from "../applications/model.mjs";
+import { emptyData, importExcelApplications, lockDurations, mergeData, saveApplication, saveReminder, statuses, validateCvDraft, validateData, validateReport } from "../applications/model.mjs";
 import { applyRule, rule, scanReminders, setRule } from "../reminders/reminder-rules.mjs";
 import { readJobPage } from "../job-boards/capture.mjs";
 import { loadIndeedCaptureDetails, loadIndeedPostingDetails } from "../job-boards/indeed-posting.mjs";
@@ -12,6 +12,7 @@ import { acceptJobStreetRows, fetchBoardRows, fetchKalibrrPostingLocation } from
 import { findRecentGlintsApplication, findGlintsSubmittedApplication } from "../job-boards/readers.mjs";
 import { applyPlatformRows, normalizeGlintsCapturedSalary } from "../job-boards/platform-sync.mjs";
 import { boards, indeedMyJobs, linkedInStage, platformForUrl, postingId, reconcileScripts } from "../job-boards/platforms.mjs";
+import { generateCvReview, reviewOrigin, validateReviewKey } from "./cv-review.mjs";
 
 const SESSION = "vaultSession";
 const LOCK_ALARM = "vault-lock";
@@ -20,6 +21,7 @@ const PASSWORD = "applytrack-password-v1";
 const RECOVERY = "applytrack-recovery-v1";
 const trustedPages = ["dashboard.html", "popup.html", "vault.html", "capture-panel.html"];
 const boardSyncs = new Map();
+const activeReviews = new Set();
 const pendingSyncKey = (platform) => "pending-sync:" + platform;
 let operations = Promise.resolve();
 
@@ -33,7 +35,12 @@ function stateChanged(kind) {
   void chrome.runtime.sendMessage({ type: "vault-changed", kind }).catch(() => {});
 }
 
+function cancelCvReviews() {
+  for (const controller of activeReviews) controller.abort();
+}
+
 async function lock() {
+  cancelCvReviews();
   const transient = Object.keys(await chrome.storage.session.get(null)).filter((key) => key.startsWith("apply-flow:"));
   await chrome.storage.session.remove([SESSION, "indeedDetails", ...transient]);
   await chrome.alarms.clear(LOCK_ALARM);
@@ -608,7 +615,15 @@ async function handle({ action, input = {} }, sender) {
   }
 
   const { key, data } = await openData(record);
-  if (action === "read") return data;
+  if (action === "read-cv-draft") return { draft: data.cvDraft ?? null, revision: data.cvDraftRevision ?? 0 };
+  if (action === "read-cv-review-config") return { configured: Boolean(data.cvReviewKey) };
+  if (action === "read") {
+    const dashboardData = { ...data };
+    delete dashboardData.cvDraft;
+    delete dashboardData.cvDraftRevision;
+    delete dashboardData.cvReviewKey;
+    return dashboardData;
+  }
   if (action === "inactivity-rule") return rule(data.settings);
   if (action === "touch") return remember(key, data.settings);
   if (action === "change-password" || action === "rotate-code") {
@@ -624,6 +639,21 @@ async function handle({ action, input = {} }, sender) {
   let result;
   let updated = data;
   switch (action) {
+    case "save-cv-review-key":
+      if (input.apiKey === null) delete data.cvReviewKey;
+      else data.cvReviewKey = validateReviewKey(input.apiKey);
+      cancelCvReviews();
+      result = { configured: Boolean(data.cvReviewKey) };
+      break;
+    case "save-cv-draft":
+      if (input.revision !== (data.cvDraftRevision ?? 0)) {
+        throw new Error("The saved draft changed. Reopen CV Editor before saving again.");
+      }
+      if (input.draft === null) delete data.cvDraft;
+      else data.cvDraft = validateCvDraft(input.draft);
+      data.cvDraftRevision = record.revision + 1;
+      result = { revision: data.cvDraftRevision };
+      break;
     case "save-application":
       result = saveApplication(data, input);
       if (result.duplicate) return result;
@@ -690,10 +720,13 @@ async function handle({ action, input = {} }, sender) {
       }
       data.settings.autoCapture = { ...data.settings.autoCapture, [input.platform]: input.enabled === true };
       break;
-    case "export":
-      result = await createBackup(input.passphrase, data);
+    case "export": {
+      const backupData = { ...data };
+      delete backupData.cvReviewKey;
+      result = await createBackup(input.passphrase, backupData);
       data.settings.lastBackupAt = new Date().toISOString();
       break;
+    }
     case "preview-excel-import":
     case "import-excel": {
       if (action === "import-excel" && input.revision !== record.revision) {
@@ -719,6 +752,8 @@ async function handle({ action, input = {} }, sender) {
       if (input.revision !== record.revision) throw new Error("Your data changed. Preview the import again.");
       if (!["merge", "replace"].includes(input.mode)) throw new Error("Choose how to import the file.");
       updated = input.mode === "replace" ? incoming : merged.data;
+      if (data.cvReviewKey) updated.cvReviewKey = data.cvReviewKey;
+      if (updated.cvDraft !== data.cvDraft || input.mode === "replace") updated.cvDraftRevision = record.revision + 1;
       break;
     }
     default:
@@ -742,7 +777,8 @@ chrome.runtime.onStartup.addListener(() => {
   void reconcileScripts().catch(() => {});
 });
 chrome.permissions.onAdded.addListener(() => void reconcileScripts().catch(() => {}));
-chrome.permissions.onRemoved.addListener(() => {
+chrome.permissions.onRemoved.addListener(({ origins }) => {
+  if (origins?.includes(reviewOrigin)) cancelCvReviews();
   void reconcileScripts().catch(() => {});
   void serialize(async () => {
     for (const platform of Object.keys(boards)) {
@@ -764,11 +800,45 @@ chrome.alarms.onAlarm.addListener(({ name }) => {
 chrome.notifications.onClicked.addListener((id) => {
   if (id === "applytrack-reminders") void chrome.tabs.create({ url: chrome.runtime.getURL("dashboard.html") });
 });
+chrome.runtime.onConnect.addListener((port) => {
+  const sender = port.sender;
+  if (port.name !== "cv-review" || sender?.id !== chrome.runtime.id ||
+    sender.url?.split(/[?#]/, 1)[0] !== chrome.runtime.getURL("dashboard.html")) return;
+
+  const controller = new AbortController();
+  const disconnect = () => controller.abort();
+  port.onDisconnect.addListener(disconnect);
+  port.onMessage.addListener(async function handleReview(input) {
+    port.onMessage.removeListener(handleReview);
+    activeReviews.add(controller);
+    try {
+      const apiKey = await serialize(async () => {
+        const { data } = await openData(await readVault());
+        return data.cvReviewKey;
+      });
+      controller.signal.throwIfAborted();
+      const value = await generateCvReview(apiKey, input, controller.signal);
+      if (!controller.signal.aborted) port.postMessage({ ok: true, value });
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        port.postMessage({ ok: false, error: error instanceof Error ? error.message : "The review failed." });
+      }
+    } finally {
+      activeReviews.delete(controller);
+      if (!controller.signal.aborted) port.disconnect();
+      else {
+        try { port.disconnect(); } catch { /* The dashboard already disconnected. */ }
+      }
+    }
+  });
+});
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const url = sender.url?.split(/[?#]/, 1)[0];
   if (sender.id !== chrome.runtime.id || !message || typeof message.type !== "string") return;
   const failure = (error) => respond({ ok: false, error: error instanceof Error ? error.message : "The operation failed." });
   if (message.type === "vault-request" && trustedPages.some((page) => chrome.runtime.getURL(page) === url)) {
+    if ((message.action === "read-cv-review-config" || message.action === "save-cv-review-key") &&
+      url !== chrome.runtime.getURL("dashboard.html")) return;
     const operation = message.action === "sync-board" ? syncBoard(message.input ?? {})
       : message.action === "register-boards" ? reconcileScripts() : serialize(() => handle(message, sender));
     operation.then((value) => respond({ ok: true, value }), failure);

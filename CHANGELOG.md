@@ -2,6 +2,19 @@
 
 This file records user-facing changes to ApplyTrack Local. Ready-to-install ZIP packages are available on [GitHub Releases](https://github.com/Az-Rof/applytrack-extension/releases).
 
+## Unreleased
+
+### Added
+
+- Added a **CV Editor** in Workspace with two single-column templates, live preview, and PDF printing.
+- Added local CV import for text-based PDF, DOCX, and TXT files so users can edit existing CVs in the ATS templates.
+- Added AI review for individual CV sections using a user-provided OpenRouter API key stored in the encrypted local vault, with optional job context and editable suggestions.
+
+### Fixed
+
+- Improved CV import for Indonesian and English headings, contact fields, and dated education and experience entries.
+- Indeed Sync moves eligible applications from **Applied** to **HR Screening** when My Jobs reports that the application was viewed. It preserves manually set statuses and other existing stages.
+
 ## [1.3.5.3](https://github.com/Az-Rof/applytrack-extension/releases/tag/v1.3.5.3)
 
 ### Fixed

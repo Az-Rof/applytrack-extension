@@ -80,6 +80,7 @@ function application(input, legacy = false) {
     source: ["MANUAL", "IMPORT", "EXTENSION"].includes(input.source) ? input.source : "MANUAL",
     createdAt: input.createdAt ? timestamp(input.createdAt) : undefined,
     jobClosedAt: input.jobClosedAt ? timestamp(input.jobClosedAt) : undefined,
+    applicationViewedAt: input.applicationViewedAt ? timestamp(input.applicationViewedAt) : undefined,
     lastFollowUpAt: input.lastFollowUpAt ? timestamp(input.lastFollowUpAt) : undefined,
     lastStatusChangeAt: input.lastStatusChangeAt ? timestamp(input.lastStatusChangeAt) : undefined,
     statusManual: input.statusManual === true || (legacy && input.source === "MANUAL"),
@@ -198,6 +199,31 @@ function unique(items) {
   if (new Set(items.map(({ id }) => id)).size !== items.length) throw new Error("The file contains repeated identifiers.");
 }
 
+export function validateCvDraft(draft) {
+  if (!draft || !["classic", "compact"].includes(draft.template)) throw new Error("Choose a valid CV template.");
+  const contactFields = ["fullName", "email", "phone", "location", "linkedin", "github", "website"];
+  const entries = (rows, labels, detailKey) => {
+    if (!Array.isArray(rows) || rows.length > 30) throw new Error("Use up to 30 entries per CV section.");
+    const items = rows.map((row) => ({
+      id: identity(row?.id),
+      ...Object.fromEntries(labels.map((label) => [label, field(row[label], 300)])),
+      [detailKey]: field(row[detailKey], 5000),
+      ...(detailKey === "description" ? { current: row.current === true } : {}),
+    }));
+    unique(items);
+    return items;
+  };
+  return {
+    template: draft.template,
+    contact: Object.fromEntries(contactFields.map((label) => [label, field(draft.contact?.[label], 300)])),
+    summary: field(draft.summary, 5000),
+    experience: entries(draft.experience, ["jobTitle", "company", "location", "startDate", "endDate"], "description"),
+    education: entries(draft.education, ["institution", "degree", "location", "startDate", "endDate"], "details"),
+    ...Object.fromEntries(["skills", "certifications", "projects", "languages", "volunteer"]
+      .map((label) => [label, field(draft[label], 5000)])),
+  };
+}
+
 export function validateData(value, legacy = false) {
   if (value?.version !== 1 || !Array.isArray(value.applications) || !Array.isArray(value.reminders) ||
     value.applications.length > 20000 || value.reminders.length > 50000) {
@@ -232,6 +258,7 @@ export function validateData(value, legacy = false) {
   const lockMinutes = value.settings?.lockMinutes;
   return {
     version: 1, applications, reminders, latestReport: value.latestReport ? validateReport(value.latestReport) : undefined,
+    ...(value.cvDraft == null ? {} : { cvDraft: validateCvDraft(value.cvDraft) }),
     settings: {
       lockMinutes: lockDurations.includes(lockMinutes) ? lockMinutes : 15,
       notifications: value.settings?.notifications === true,
@@ -270,10 +297,13 @@ export function mergeData(current, incoming) {
       const incomingDetails = application(entry);
       const historyIds = new Set(history.map((step) => step.id));
       const missing = entry.history.filter((step) => !historyIds.has(step.id));
+      const applicationViewedAt = [existing.applicationViewedAt, entry.applicationViewedAt]
+        .filter(Boolean).sort()[0];
       if (JSON.stringify(application(details)) !== JSON.stringify(incomingDetails)) conflicts++;
       if (existing.status === entry.status) {
         apps.set(id, {
           ...details, id, updatedAt,
+          ...(applicationViewedAt ? { applicationViewedAt } : {}),
           source: existing.source ?? entry.source,
           createdAt: existing.createdAt ?? entry.createdAt,
           jobClosedAt: existing.jobClosedAt ?? entry.jobClosedAt,
@@ -281,6 +311,8 @@ export function mergeData(current, incoming) {
           lastStatusChangeAt: existing.lastStatusChangeAt ?? entry.lastStatusChangeAt,
           history: [...history, ...missing].sort((a, b) => a.changedAt.localeCompare(b.changedAt)),
         });
+      } else if (applicationViewedAt && applicationViewedAt !== existing.applicationViewedAt) {
+        apps.set(id, { ...existing, applicationViewedAt });
       }
       mappedIds.set(entry.id, id);
     } else {
@@ -297,6 +329,7 @@ export function mergeData(current, incoming) {
     data: {
       ...current, applications: [...apps.values()], reminders: [...reminders.values()],
       latestReport: current.latestReport ?? incoming.latestReport,
+      ...(current.cvDraft == null && incoming.cvDraft ? { cvDraft: incoming.cvDraft } : {}),
     },
     summary: { added, conflicts, reminders: reminders.size - current.reminders.length },
   };

@@ -122,6 +122,8 @@ export function sourceRows(platform, payload, trigger) {
       jobTitle: job.jobTitle, companyName: job.companyName, location: job.location, appliedAt: job.appliedAt,
       employmentType: job.employmentType, salary: job.salary,
       jobClosed: typeof job.jobClosed === "boolean" ? job.jobClosed : undefined,
+      applicationViewedAt: date(job.applicationViewedAt),
+      candidateReviewed: job.candidateReviewed === true,
       status: job.status, explicitReset: job.explicitReset === true, observedAt: date(job.confirmedAt),
       externalId: id, jobUrl: id ? "https://www.indeed.com/viewjob?jk=" + id : "",
       doNotCreate: job.importMissing !== true || !id,
@@ -143,6 +145,8 @@ function resolveIndeed(applications, row) {
 function statusChange(existing, row) {
   if (existing.status === row.status) return "same";
   if (existing.statusManual) return "manual status retained";
+  if (row.platform === "Indeed" && row.candidateReviewed === true && row.applicationViewedAt &&
+    row.status === "APPLIED" && ["SAVED", "CLICKED_APPLY"].includes(existing.status)) return "same";
   if (row.status === "CLICKED_APPLY" && existing.status !== "SAVED") return "same";
   if (row.platform === "LinkedIn" && !["SAVED", "CLICKED_APPLY"].includes(existing.status)) return "same";
   if (row.status === "APPLIED" && !baseline.has(existing.status) &&
@@ -166,10 +170,21 @@ function historyFor(row, existing, now, trigger) {
   }
   if (previous !== row.status) history.push({
     id: crypto.randomUUID(), oldStatus: previous, newStatus: row.status,
-    changedAt: row.observedAt ?? (existing ? now : row.appliedAt),
+    changedAt: row.observedAt ?? (row.platform === "Indeed" && row.status === "HR_SCREENING"
+      ? latestIndeedViewedTime(row, existing) : undefined) ?? (existing ? now : row.appliedAt),
     note: trigger === "sync" ? "Synced from " + row.platform : "Captured from " + row.platform,
   });
   return history;
+}
+
+function latestIndeedViewedTime(row, existing) {
+  const viewedAt = date(row.applicationViewedAt);
+  if (!viewedAt) return undefined;
+  const floor = [existing?.history.at(-1)?.changedAt, row.appliedAt]
+    .filter((value) => typeof value === "string" && Number.isFinite(Date.parse(value)))
+    .sort()
+    .at(-1);
+  return floor && floor > viewedAt ? floor : viewedAt;
 }
 
 function enrich(existing, row, now) {
@@ -182,6 +197,9 @@ function enrich(existing, row, now) {
     result.externalId = row.externalId;
   }
   if (typeof row.jobClosed === "boolean") result.jobClosed = row.jobClosed;
+  if (row.applicationViewedAt && (!result.applicationViewedAt || row.applicationViewedAt < result.applicationViewedAt)) {
+    result.applicationViewedAt = row.applicationViewedAt;
+  }
   if (row.jobClosed === false) result.jobClosedAt = undefined;
   if (row.jobClosed === true && date(row.jobClosedAt)) result.jobClosedAt = date(row.jobClosedAt);
   if (row.jobFlag !== undefined) result.jobFlag = row.jobFlag;
@@ -209,7 +227,7 @@ export function applyPlatformRows(data, platform, raw, trigger = "sync", now = n
       continue;
     }
     const matched = candidates[0];
-    const row = cleanCandidate(platform, {
+    let row = cleanCandidate(platform, {
       ...input, jobTitle: input.jobTitle || matched?.jobTitle, companyName: input.companyName || matched?.companyName,
       jobUrl: input.jobUrl || matched?.jobUrl,
     }, now) ?? (matched && !input.jobUrl ? { ...matched, ...input, platform, jobUrl: matched.jobUrl } : null);
@@ -218,6 +236,11 @@ export function applyPlatformRows(data, platform, raw, trigger = "sync", now = n
       continue;
     }
     const existing = matched ?? findDuplicate(data.applications, row);
+    const reviewedBaseline = platform === "Indeed" && trigger === "sync" && row.candidateReviewed === true &&
+      row.status === "APPLIED" && row.applicationViewedAt && !row.explicitReset;
+    if (reviewedBaseline && (!existing || (existing.platform === "Indeed" && existing.status === "APPLIED" && !existing.statusManual))) {
+      row = { ...row, status: "HR_SCREENING" };
+    }
     if (!existing) {
       if (row.doNotCreate) {
         summary.skipped++;
@@ -233,7 +256,9 @@ export function applyPlatformRows(data, platform, raw, trigger = "sync", now = n
         ...(platform === "LinkedIn" && row.status === "APPLIED" && row.reportedAppliedAt
           ? { appliedAtApproximate: row.appliedAtApproximate === true } : {}),
         source: trigger === "sync" ? "IMPORT" : "EXTENSION", createdAt: now,
-        jobClosedAt: date(row.jobClosedAt), lastStatusChangeAt: row.observedAt ?? row.appliedAt,
+        jobClosedAt: date(row.jobClosedAt),
+        lastStatusChangeAt: row.observedAt ?? (row.status === "HR_SCREENING" ? latestIndeedViewedTime(row) : undefined) ?? row.appliedAt,
+        applicationViewedAt: date(row.applicationViewedAt),
         platformObservedAt: row.observedAt, history: historyFor(row, undefined, now, trigger),
       });
       summary.created++;
@@ -253,7 +278,8 @@ export function applyPlatformRows(data, platform, raw, trigger = "sync", now = n
         !["SAVED", "CLICKED_APPLY"].includes(row.status);
       next = {
         ...next, status: row.status, updatedAt: now, history: historyFor(row, existing, now, trigger),
-        lastStatusChangeAt: row.observedAt ?? now,
+        lastStatusChangeAt: row.observedAt ?? (row.platform === "Indeed" && row.status === "HR_SCREENING"
+          ? latestIndeedViewedTime(row, existing) : undefined) ?? now,
         ...(recentlySubmitted && (row.platform !== "LinkedIn" || row.reportedAppliedAt) ? { appliedAt: row.appliedAt } : {}),
         ...(recentlySubmitted && row.platform === "LinkedIn" && !row.reportedAppliedAt ? { appliedAtUnknown: true } : {}),
       };

@@ -11,3 +11,7 @@ If a sync started from the popup cannot read a job board, ApplyTrack keeps a pen
 Application data is encrypted in the extension's local database. Your local password and recovery code are used on your device. ApplyTrack Local does not use an ApplyTrack account, cloud storage, analytics, or telemetry. It does not send application data or browsing activity to the developer.
 
 You can export an encrypted backup, import data, delete individual records, or clear all local records. You control the files you export and where you save them. Keep your backup passphrase and recovery code in a safe place. Removing the extension can remove the local database.
+
+CV Editor reads selected PDF, DOCX, and TXT files locally and keeps the extracted text and unsaved edits in the open dashboard. When you save a CV draft, the edited fields are stored in the encrypted vault and included in encrypted backups. PDF export uses the browser's print dialog.
+
+CV Editor's optional AI review uses your OpenRouter API key. The key is stored in the encrypted local vault and excluded from backup and Excel exports. When you select **Generate suggestion**, ApplyTrack sends your key for authentication and sends the text shown in the review fields to OpenRouter and its model provider for processing. You can edit the prepared text before sending it. Applying a suggestion edits the CV in the dashboard. **Save draft** stores the resulting CV fields in the vault.
