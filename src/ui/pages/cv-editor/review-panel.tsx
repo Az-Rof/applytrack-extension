@@ -288,7 +288,7 @@ export function ReviewPanel({
                 placeholder={defaultEndpoints[provider]} onChange={(event) => setEndpoint(event.target.value)} />
             </label>
             <label className="text-xs font-medium md:col-span-2">
-              API key {config.hasKey && <span className="font-normal text-emerald-700 dark:text-emerald-300">(saved — leave blank to keep)</span>}
+              API key {config.hasKey && <span className="font-normal text-emerald-700 dark:text-emerald-300">(key saved for the current provider and origin)</span>}
               <input className={fieldStyle} type="password" autoComplete="off" spellCheck={false} value={apiKey}
                 disabled={configBusy || running} maxLength={500}
                 placeholder={config.hasKey ? "Enter a new key to replace saved key" : "Paste API key (optional for http://localhost)"}

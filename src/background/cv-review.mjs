@@ -60,7 +60,8 @@ export function validateAiConfig(input, existing = null) {
   const model = typeof input.model === "string" ? input.model.trim() : "";
   if (!model || model.length > 200) throw new Error("Enter an AI model name.");
 
-  let apiKey = existing?.apiKey ?? "";
+  const canReuseKey = existing?.provider === provider && new URL(existing.endpoint).origin === url.origin;
+  let apiKey = canReuseKey ? existing.apiKey ?? "" : "";
   if (input.apiKey === null) apiKey = "";
   else if (typeof input.apiKey === "string" && input.apiKey.trim()) {
     apiKey = input.apiKey.trim();

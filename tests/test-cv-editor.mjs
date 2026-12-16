@@ -228,6 +228,19 @@ test("validateAiConfig supports OpenAI, Anthropic, and keyless localhost endpoin
   }), /API key/i);
 });
 
+test("validateAiConfig reuses a saved key only for the same provider and origin", () => {
+  const connection = {
+    provider: "openai",
+    endpoint: "https://example.com/v1/chat/completions",
+    model: "first-model",
+  };
+  const previous = validateAiConfig({ ...connection, apiKey: "test-key" });
+  assert.equal(validateAiConfig({ ...connection, model: "second-model" }, previous).apiKey, "test-key");
+  assert.throws(() => validateAiConfig({ ...connection, provider: "anthropic" }, previous), /API key/);
+  assert.throws(() => validateAiConfig({ ...connection, endpoint: "https://another.example/v1" }, previous), /API key/);
+  assert.equal(validateAiConfig({ ...connection, endpoint: "http://localhost:11434/v1" }, previous).apiKey, "");
+});
+
 test("cv-diff computes word/line diffs and selective section merges", () => {
   const tokens = diffWords("Built fast API", "Built scalable API");
   assert.deepEqual(tokens, [
