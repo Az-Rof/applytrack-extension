@@ -12,7 +12,7 @@ import { acceptJobStreetRows, fetchBoardRows, fetchKalibrrPostingLocation } from
 import { findRecentGlintsApplication, findGlintsSubmittedApplication } from "../job-boards/readers.mjs";
 import { applyPlatformRows, normalizeGlintsCapturedSalary } from "../job-boards/platform-sync.mjs";
 import { boards, indeedMyJobs, linkedInStage, platformForUrl, postingId, reconcileScripts } from "../job-boards/platforms.mjs";
-import { generateCvReview, reviewOrigin, validateReviewKey } from "./cv-review.mjs";
+import { defaultAiConfig, generateCvReview, publicAiConfig, validateAiConfig } from "./cv-review.mjs";
 
 const SESSION = "vaultSession";
 const LOCK_ALARM = "vault-lock";
@@ -616,12 +616,16 @@ async function handle({ action, input = {} }, sender) {
 
   const { key, data } = await openData(record);
   if (action === "read-cv-draft") return { draft: data.cvDraft ?? null, revision: data.cvDraftRevision ?? 0 };
-  if (action === "read-cv-review-config") return { configured: Boolean(data.cvReviewKey) };
+  if (action === "read-cv-review-config") {
+    const config = data.cvAiConfig ?? (data.cvReviewKey ? { ...defaultAiConfig, apiKey: data.cvReviewKey } : null);
+    return publicAiConfig(config);
+  }
   if (action === "read") {
     const dashboardData = { ...data };
     delete dashboardData.cvDraft;
     delete dashboardData.cvDraftRevision;
     delete dashboardData.cvReviewKey;
+    delete dashboardData.cvAiConfig;
     return dashboardData;
   }
   if (action === "inactivity-rule") return rule(data.settings);
@@ -639,12 +643,19 @@ async function handle({ action, input = {} }, sender) {
   let result;
   let updated = data;
   switch (action) {
-    case "save-cv-review-key":
-      if (input.apiKey === null) delete data.cvReviewKey;
-      else data.cvReviewKey = validateReviewKey(input.apiKey);
+    case "save-cv-review-key": {
+      const existing = data.cvAiConfig ?? (data.cvReviewKey ? { ...defaultAiConfig, apiKey: data.cvReviewKey } : null);
+      if (input === null || input.clear === true) {
+        delete data.cvAiConfig;
+        delete data.cvReviewKey;
+      } else {
+        data.cvAiConfig = validateAiConfig(input, existing);
+        delete data.cvReviewKey;
+      }
       cancelCvReviews();
-      result = { configured: Boolean(data.cvReviewKey) };
+      result = publicAiConfig(data.cvAiConfig ?? null);
       break;
+    }
     case "save-cv-draft":
       if (input.revision !== (data.cvDraftRevision ?? 0)) {
         throw new Error("The saved draft changed. Reopen CV Editor before saving again.");
@@ -723,6 +734,7 @@ async function handle({ action, input = {} }, sender) {
     case "export": {
       const backupData = { ...data };
       delete backupData.cvReviewKey;
+      delete backupData.cvAiConfig;
       result = await createBackup(input.passphrase, backupData);
       data.settings.lastBackupAt = new Date().toISOString();
       break;
@@ -753,6 +765,7 @@ async function handle({ action, input = {} }, sender) {
       if (!["merge", "replace"].includes(input.mode)) throw new Error("Choose how to import the file.");
       updated = input.mode === "replace" ? incoming : merged.data;
       if (data.cvReviewKey) updated.cvReviewKey = data.cvReviewKey;
+      if (data.cvAiConfig) updated.cvAiConfig = data.cvAiConfig;
       if (updated.cvDraft !== data.cvDraft || input.mode === "replace") updated.cvDraftRevision = record.revision + 1;
       break;
     }
@@ -778,7 +791,7 @@ chrome.runtime.onStartup.addListener(() => {
 });
 chrome.permissions.onAdded.addListener(() => void reconcileScripts().catch(() => {}));
 chrome.permissions.onRemoved.addListener(({ origins }) => {
-  if (origins?.includes(reviewOrigin)) cancelCvReviews();
+  if (origins?.length) cancelCvReviews();
   void reconcileScripts().catch(() => {});
   void serialize(async () => {
     for (const platform of Object.keys(boards)) {
@@ -812,12 +825,12 @@ chrome.runtime.onConnect.addListener((port) => {
     port.onMessage.removeListener(handleReview);
     activeReviews.add(controller);
     try {
-      const apiKey = await serialize(async () => {
+      const config = await serialize(async () => {
         const { data } = await openData(await readVault());
-        return data.cvReviewKey;
+        return data.cvAiConfig ?? (data.cvReviewKey ? { ...defaultAiConfig, apiKey: data.cvReviewKey } : null);
       });
       controller.signal.throwIfAborted();
-      const value = await generateCvReview(apiKey, input, controller.signal);
+      const value = await generateCvReview(config, input, controller.signal);
       if (!controller.signal.aborted) port.postMessage({ ok: true, value });
     } catch (error) {
       if (!controller.signal.aborted) {
