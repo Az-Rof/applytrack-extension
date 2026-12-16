@@ -117,7 +117,7 @@ export function ReviewPanel({
   const [selected, setSelected] = useState<Target>(targets[0]);
   const [task, setTask] = useState<ReviewTask>("edit");
   const [reviewText, setReviewText] = useState("");
-  const [includeSource, setIncludeSource] = useState(Boolean(importedSource));
+  const [includeSource, setIncludeSource] = useState(false);
   const [instruction, setInstruction] = useState("");
   const [jobDescription, setJobDescription] = useState("");
 
@@ -322,11 +322,11 @@ export function ReviewPanel({
             </select>
           </label>
 
-          {selected.mode === "full" && importedSource && (
+          {importedSource && (
             <label className="flex items-start gap-2 text-[11px] text-slate-600 dark:text-zinc-300">
               <input type="checkbox" checked={includeSource} onChange={(event) => setIncludeSource(event.target.checked)}
                 className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
-              <span>Include imported PDF/DOCX Markdown source</span>
+                <span>Send the original PDF or DOCX text for full CV review and chat</span>
             </label>
           )}
 
@@ -440,6 +440,7 @@ export function ReviewPanel({
               <div ref={chatEndRef} />
             </div>
           )}
+          <p className="text-xs text-slate-600 dark:text-zinc-300">Sending a message shares your CV and chat context with your configured AI endpoint.</p>
           <form onSubmit={sendChat} className="sticky bottom-0 flex gap-1.5 bg-white pt-2 dark:bg-[#111216]">
             <input
               type="text"

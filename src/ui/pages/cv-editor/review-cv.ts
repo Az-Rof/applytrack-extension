@@ -128,7 +128,7 @@ export async function chatCvEdit({
       if (reply.ok) resolve(reply.value);
       else reject(new Error(reply.error));
     });
-    port.postMessage({ type: "cv-edit-chat", draft, pendingDraft, reviewNotes, importedSource, jobDescription, history, message });
+    port.postMessage({ type: "cv-edit-chat", endpoint, draft, pendingDraft, reviewNotes, importedSource, jobDescription, history, message });
   });
 }
 
@@ -183,6 +183,6 @@ export async function reviewCv({
       if (reply.ok) resolve(reply.value);
       else reject(new Error(reply.error));
     });
-    port.postMessage({ mode, task, section, text, draft, importedSource, instruction, jobDescription });
+    port.postMessage({ endpoint, mode, task, section, text, draft, importedSource, instruction, jobDescription });
   });
 }

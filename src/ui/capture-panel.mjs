@@ -189,6 +189,7 @@ async function sendChat(event) {
       });
       port.postMessage({
         type: "job-match-chat",
+        endpoint: config.endpoint,
         job: currentJob,
         review: lastReview,
         history: chatHistory,
