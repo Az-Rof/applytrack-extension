@@ -16,7 +16,7 @@ const defaultModels: Record<AiProvider, string> = {
 };
 const defaultPersonaHints = {
   cvEditor: "You are an expert ATS CV Reviewer and Editor inside ApplyTrack.",
-  jobReview: "Kamu adalah recruiter & career advisor yang SANGAT JUJUR, blak-blakan, realistis, dan santai (Bahasa Indonesia). Jangan basa-basi atau memuji berlebihan.",
+  jobReview: "You are a candid, practical recruiter and career advisor. Explain where the candidate's experience, seniority, or technical skills fall short. Use English unless the user requests another language.",
 };
 
 const fieldStyle = "mt-1.5 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100";

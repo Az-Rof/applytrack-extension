@@ -76,7 +76,7 @@ Open **Workspace → CV Editor** and choose **Classic** or **Compact**. Fill in 
 
 To start from an existing CV, click **Upload CV** and select a text-based PDF, DOCX, or UTF-8 TXT file up to 10 MB. Review the imported sections and edit them before saving. PDF imports support up to 20 pages with selectable text.
 
-To review a CV section, open **Review with AI**, enter an [OpenRouter API key](https://openrouter.ai/settings/keys), and select **Save key**. The key stays in this browser's encrypted vault and can be replaced or removed from the same panel. Check the prepared text, optionally add a job description, and choose **Generate suggestion**. Allow the connection to OpenRouter if your browser asks. ApplyTrack sends the text to OpenRouter for GPT-4.1 Mini, and usage may consume your credits. Edit the suggestion before applying it to your CV, then select **Save draft**.
+Configure an endpoint, model, and API key in **AI Settings**. The default endpoint uses OpenRouter, and the extension also supports OpenAI-compatible and Anthropic-compatible endpoints. Open **AI Editor** to review or edit CV content, compare suggestions, and ask follow-up questions. Apply the changes you want and select **Save draft**. To compare your saved CV with a posting, open **AI Job Review** in the extension side panel and select **Check CV fit**. Your provider may charge for API use.
 
 Use **Save draft** to keep your CV in the encrypted vault, or **Clear draft** to remove it. To export your CV, choose **Save as PDF** in the editor, then select **Save as PDF** as the destination in the browser print dialog.
 

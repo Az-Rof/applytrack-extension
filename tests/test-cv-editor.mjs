@@ -283,15 +283,15 @@ test("generateJobMatchReview rejects missing CV draft or missing AI config", asy
   const signal = new AbortController().signal;
   await assert.rejects(
     () => generateJobMatchReview({ endpoint: "https://api.openai.com/v1/chat/completions", model: "gpt-4.1-mini" }, null, { jobTitle: "Engineer" }, signal),
-    /Simpan CV/i,
+    /Save your CV/i,
   );
   await assert.rejects(
     () => generateJobMatchReview(null, { summary: "Dev" }, { jobTitle: "Engineer" }, signal),
-    /AI Endpoint/i,
+    /configure your AI connection in AI Settings/i,
   );
   await assert.rejects(
     () => generateJobMatchChat({ endpoint: "https://api.openai.com/v1/chat/completions", model: "gpt-4.1-mini" }, { summary: "Dev" }, { message: "   " }, signal),
-    /balasan/i,
+    /Enter a message first/i,
   );
   await assert.rejects(
     () => generateCvEditChat({ endpoint: "https://api.openai.com/v1/chat/completions", model: "gpt-4.1-mini" }, { draft: { summary: "Dev" }, message: "   " }, signal),

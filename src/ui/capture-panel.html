@@ -417,16 +417,16 @@
         <div class="actions"><button id="save" type="submit">Save job</button></div>
       </form>
       <section id="review-pane" class="review-card" hidden>
-        <p id="review-meta" class="review-summary" style="color:var(--muted);font-size:11.5px;">Bandingkan lowongan di tab ini dengan CV yang tersimpan di ApplyTrack.</p>
-        <p class="review-summary">Saat kamu memilih Analisis kecocokan CV, isi CV yang tersimpan, lokasi, dan detail lowongan dikirim ke endpoint AI di pengaturanmu.</p>
+        <p id="review-meta" class="review-summary" style="color:var(--muted);font-size:11.5px;">Compare this job with your saved CV.</p>
+        <p class="review-summary">When you select Check CV fit, ApplyTrack sends your saved CV content, location, and job details to the AI endpoint configured in AI Settings.</p>
         <div class="row-actions">
-          <button type="button" id="run-review">Analisis kecocokan CV</button>
-          <button type="button" id="cancel-review" class="secondary" hidden>Batal</button>
+          <button type="button" id="run-review">Check CV fit</button>
+          <button type="button" id="cancel-review" class="secondary" hidden>Cancel</button>
         </div>
         <p id="review-status" class="status" role="status" aria-live="polite"></p>
         <div id="review-setup" class="row-actions" hidden>
-          <button type="button" id="open-ai-settings" class="secondary">Buka AI Settings</button>
-          <button type="button" id="open-cv-editor" class="secondary">Buka CV Editor</button>
+          <button type="button" id="open-ai-settings" class="secondary">Open AI Settings</button>
+          <button type="button" id="open-cv-editor" class="secondary">Open CV Editor</button>
         </div>
         <div id="review-result" hidden style="display:grid;gap:12px;">
           <div class="verdict-row">
@@ -434,19 +434,19 @@
             <span id="review-score" class="score-pill"></span>
           </div>
           <p id="review-summary" class="review-summary"></p>
-          <div id="review-matches" class="review-group matches" hidden><h3>Cocok di sini</h3><ul></ul></div>
-          <div id="review-gaps" class="review-group gaps" hidden><h3>Kekurangan &amp; Gap Jujur</h3><ul></ul></div>
-          <div id="review-tips" class="review-group tips" hidden><h3>Saran Jika Tetap Apply</h3><ul></ul></div>
+          <div id="review-matches" class="review-group matches" hidden><h3>Matches</h3><ul></ul></div>
+          <div id="review-gaps" class="review-group gaps" hidden><h3>Gaps</h3><ul></ul></div>
+          <div id="review-tips" class="review-group tips" hidden><h3>Application tips</h3><ul></ul></div>
           <div class="row-actions">
-            <button type="button" id="goto-capture" class="secondary">Simpan ke Tracker</button>
+            <button type="button" id="goto-capture" class="secondary">Open capture form</button>
             <button type="button" id="open-cv-editor-2" class="secondary">Edit CV</button>
           </div>
           <div id="chat-log" class="chat-log" aria-live="polite"></div>
           <div class="chat-composer">
             <p id="chat-status" class="status" role="status" aria-live="polite" style="margin:0;"></p>
             <form id="chat-form" class="chat-form">
-              <input id="chat-input" type="text" maxlength="2000" autocomplete="off" placeholder="Balas atau sanggah review AI…" />
-              <button id="chat-send" type="submit">Kirim</button>
+              <input id="chat-input" type="text" maxlength="2000" autocomplete="off" placeholder="Ask about this review…" />
+              <button id="chat-send" type="submit">Send</button>
             </form>
           </div>
         </div>

@@ -63,7 +63,7 @@ function switchTab(mode) {
   $("#tab-review").setAttribute("aria-selected", String(isReview));
   $("#panel-title").textContent = isReview ? "AI Job Review" : "Capture this job";
   $("#panel-subtitle").textContent = isReview
-    ? "Review jujur kecocokan CV kamu dengan lowongan ini."
+    ? "See how your CV matches this job."
     : "Review the details before saving to ApplyTrack.";
 }
 
@@ -158,7 +158,7 @@ async function sendChat(event) {
   if (chatRunning || reviewRunning || !lastReview) return;
   const config = reviewConfig;
   if (!config?.configured) {
-    showChatStatus("Atur AI Endpoint, Model, dan API Key dulu di Dashboard → AI Settings.", "err");
+    showChatStatus("Configure your AI connection in AI Settings first.", "err");
     return;
   }
   const input = $("#chat-input");
@@ -168,24 +168,24 @@ async function sendChat(event) {
   chatRunning = true;
   input.disabled = true;
   $("#chat-send").disabled = true;
-  showChatStatus("AI sedang membalas…");
+  showChatStatus("Waiting for an AI reply…");
   appendChatBubble("user", message);
   input.value = "";
 
   try {
     const originPattern = new URL(config.endpoint).origin + "/*";
     const granted = await chrome.permissions.request({ origins: [originPattern] });
-    if (!granted) throw new Error(`Izinkan ApplyTrack terhubung ke ${originPattern}.`);
+    if (!granted) throw new Error(`Allow ApplyTrack to connect to ${originPattern}.`);
 
     const result = await new Promise((resolve, reject) => {
       const port = chrome.runtime.connect({ name: "cv-review" });
       port.onDisconnect.addListener(() => {
-        reject(new Error(chrome.runtime.lastError?.message ?? "Koneksi chat terputus sebelum selesai."));
+        reject(new Error(chrome.runtime.lastError?.message ?? "The chat disconnected before a reply arrived."));
       });
       port.onMessage.addListener((reply) => {
         port.disconnect();
         if (reply?.ok) resolve(reply.value);
-        else reject(new Error(reply?.error ?? "Gagal membalas chat."));
+        else reject(new Error(reply?.error ?? "Could not get an AI reply."));
       });
       port.postMessage({
         type: "job-match-chat",
@@ -201,7 +201,7 @@ async function sendChat(event) {
     appendChatBubble("assistant", result.reply);
     showChatStatus("");
   } catch (error) {
-    showChatStatus(error instanceof Error ? error.message : "Gagal membalas chat.", "err");
+    showChatStatus(error instanceof Error ? error.message : "Could not get an AI reply.", "err");
   } finally {
     chatRunning = false;
     input.disabled = false;
@@ -216,7 +216,7 @@ async function runJobReview() {
   const job = currentJob;
   if (!config?.configured) {
     $("#review-setup").hidden = false;
-    showReviewStatus("Atur AI Endpoint, Model, dan API Key dulu di Dashboard → AI Settings.", "err");
+    showReviewStatus("Configure your AI connection in AI Settings first.", "err");
     return;
   }
   reviewRunning = true;
@@ -226,7 +226,7 @@ async function runJobReview() {
   $("#cancel-review").hidden = false;
   $("#review-setup").hidden = true;
   $("#review-result").hidden = true;
-  showReviewStatus("Menganalisis kecocokan CV dengan lowongan ini…");
+  showReviewStatus("Checking how your CV fits this job…");
 
   const controller = new AbortController();
   reviewAbort = controller;
@@ -234,7 +234,7 @@ async function runJobReview() {
     const originPattern = new URL(config.endpoint).origin + "/*";
     const granted = await chrome.permissions.request({ origins: [originPattern] });
     if (!granted) {
-      throw new Error(`Klik "Analisis kecocokan CV" untuk mengizinkan koneksi ke ${originPattern}.`);
+      throw new Error(`Allow ApplyTrack to connect to ${originPattern} to check CV fit.`);
     }
     controller.signal.throwIfAborted();
 
@@ -242,28 +242,28 @@ async function runJobReview() {
       const port = chrome.runtime.connect({ name: "cv-review" });
       const onAbort = () => {
         port.disconnect();
-        reject(new Error("Review dibatalkan."));
+        reject(new Error("Review canceled."));
       };
       controller.signal.addEventListener("abort", onAbort, { once: true });
       port.onDisconnect.addListener(() => {
         controller.signal.removeEventListener("abort", onAbort);
-        reject(new Error(chrome.runtime.lastError?.message ?? "Koneksi review terputus sebelum selesai."));
+        reject(new Error(chrome.runtime.lastError?.message ?? "The review disconnected before a response arrived."));
       });
       port.onMessage.addListener((reply) => {
         controller.signal.removeEventListener("abort", onAbort);
         port.disconnect();
         if (reply?.ok) resolve(reply.value);
-        else reject(new Error(reply?.error ?? "Gagal menjalankan AI review."));
+        else reject(new Error(reply?.error ?? "Could not complete the AI review."));
       });
       port.postMessage({ type: "job-match", job, endpoint: config.endpoint });
     });
 
     const verdictMap = {
-      GAS_APPLY: ["Gas Apply", "gas"],
-      PERTIMBANGKAN: ["Pertimbangkan", "maybe"],
-      SKIP: ["Skip Dulu", "skip"],
+      GAS_APPLY: ["Apply", "gas"],
+      PERTIMBANGKAN: ["Consider", "maybe"],
+      SKIP: ["Skip", "skip"],
     };
-    const [label, tone] = verdictMap[result.verdict] ?? ["Pertimbangkan", "maybe"];
+    const [label, tone] = verdictMap[result.verdict] ?? verdictMap.PERTIMBANGKAN;
     const badge = $("#review-verdict");
     badge.textContent = label;
     badge.className = "verdict-badge " + tone;
@@ -276,7 +276,7 @@ async function runJobReview() {
     $("#review-result").hidden = false;
     showReviewStatus("");
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Gagal menjalankan AI review.";
+    const message = error instanceof Error ? error.message : "Could not complete the AI review.";
     if (/CV Editor|AI Settings/i.test(message)) $("#review-setup").hidden = false;
     showReviewStatus(message, "err");
   } finally {
@@ -302,8 +302,8 @@ async function readPage(refresh = false) {
     $("#source-title").textContent = hasJob ? "Job details found" : "No job details found";
     $("#source-detail").textContent = result?.warning || (hasJob ? "Check the fields and make any needed edits." : "Enter the details below to save this job manually.");
     $("#review-meta").textContent = hasJob
-      ? `${currentJob.jobTitle || "Lowongan"} · ${currentJob.companyName || currentJob.platform || ""}`
-      : "Membaca teks halaman aktif untuk dibandingkan dengan CV kamu.";
+      ? [currentJob.jobTitle || "Job posting", currentJob.companyName || currentJob.platform].filter(Boolean).join(" · ")
+      : "Open a job posting to compare it with your saved CV.";
   } catch (error) {
     currentJob = {};
     $("#source-title").textContent = "Could not read the posting";
